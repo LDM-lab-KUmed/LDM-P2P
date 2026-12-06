@@ -8,7 +8,7 @@
  * - KAKAO_REST_API_KEY : Kakao Developers 앱의 REST API 키
  * - KAKAO_CLIENT_SECRET: (선택) Kakao 보안 설정에서 Client Secret을 사용하는 경우 입력
  * - REDIRECT_URI       : 이 Apps Script 웹 앱 배포 URL (예: https://script.google.com/macros/s/.../exec)
- * - REVIEW_APP_URL     : GitHub Pages 검토 화면 주소 (예: https://kyuye.github.io/LDM_LAB.github.io/)
+ * - REVIEW_APP_URL     : GitHub Pages 검토 화면 주소 (예: https://ldm-lab-kumed.github.io/LDM-P2P/)
  */
 
 const GMAIL_QUERY =
@@ -124,7 +124,7 @@ function checkPurchaseEmailsAndNotify() {
   }
 
   const reviewUrl =
-    props.getProperty(PROP_KEYS.REVIEW_APP_URL) || 'https://kyuye.github.io/LDM_LAB.github.io/';
+    props.getProperty(PROP_KEYS.REVIEW_APP_URL) || 'https://ldm-lab-kumed.github.io/LDM-P2P/';
 
   const previewLines = newMessages
     .slice(0, 3)
