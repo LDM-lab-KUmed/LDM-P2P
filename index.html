@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>LDM LAB 행정관리 · 구매·결제 메일 검토</title>
+  <title>LDM LAB P2P · 구매·결제 관리</title>
   <link rel="stylesheet" href="./styles.css" />
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
@@ -11,103 +11,302 @@
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand">
-        <div class="brand-badge">LDM</div>
+        <div class="brand-badge">P2P</div>
         <div>
-          <h1>LDM LAB 구매·결제 메일 검토</h1>
-          <p>Gmail 읽기 전용 연결 · 답장은 랩장이 Gmail에서 직접 발송</p>
+          <h1>LDM LAB 구매·결제 관리</h1>
+          <p id="sheetSyncStatus">스프레드시트 데이터 불러오는 중...</p>
         </div>
       </div>
 
       <div class="topbar-actions">
-        <span id="connectionStatus" class="status-pill">
-          <span class="dot"></span>
-          <span id="connectionStatusText">연결 안 됨</span>
-        </span>
-        <button id="btnDemo" type="button">모의 데이터 보기</button>
-        <button id="btnSettings" type="button">OAuth 설정</button>
-        <button id="btnConnect" class="btn-primary" type="button">Gmail 연결</button>
-        <button id="btnRefresh" type="button" disabled>새로고침</button>
-        <button id="btnDisconnect" class="btn-danger" type="button" style="display: none;">연결 해제</button>
+        <button id="btnSyncSheets" class="btn-primary" type="button">시트 새로고침</button>
+        <a
+          id="btnOpenSheet"
+          class="btn-link"
+          href="https://docs.google.com/spreadsheets/d/1JcnjUnHdWoy7ZzBRZmgku9boFxIco9WbSWKSQxy4GD8/edit"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          원본 시트 열기 ↗
+        </a>
       </div>
     </div>
   </header>
 
-  <main class="container">
-    <div class="notice-banner">
-      <span>
-        <strong>안전 원칙:</strong> 이 화면은 Gmail을 <strong>읽기 전용</strong>으로만 조회합니다.
-        초안을 수정·복사한 뒤 <strong>[Gmail 원문 열기]</strong>에서 수신자와 첨부파일을 확인하고 직접 발송하세요.
-      </span>
-      <span id="lastCheckedText">마지막 확인: -</span>
+  <nav class="nav-bar" aria-label="메인 메뉴">
+    <div class="nav-inner">
+      <button class="nav-tab active" data-tab="dashboard" type="button">대시보드 · 미수금</button>
+      <button class="nav-tab" data-tab="orders" type="button">현재 주문 현황</button>
+      <button class="nav-tab" data-tab="purchases" type="button">구매 목록 · 횟수</button>
+      <button class="nav-tab" data-tab="contacts" type="button">업체 연락처</button>
+      <button class="nav-tab" data-tab="gmail" type="button">Gmail 메일 검토</button>
     </div>
+  </nav>
 
-    <section class="category-grid" aria-label="카테고리별 집계">
-      <button class="cat-card active" data-category="all" type="button">
-        <span class="cat-label">전체</span>
-        <span class="cat-count" id="count-all">0</span>
-      </button>
-      <button class="cat-card" data-category="quote" type="button">
-        <span class="cat-label">견적</span>
-        <span class="cat-count" id="count-quote">0</span>
-      </button>
-      <button class="cat-card" data-category="order" type="button">
-        <span class="cat-label">발주</span>
-        <span class="cat-count" id="count-order">0</span>
-      </button>
-      <button class="cat-card" data-category="invoice" type="button">
-        <span class="cat-label">청구·증빙</span>
-        <span class="cat-count" id="count-invoice">0</span>
-      </button>
-      <button class="cat-card" data-category="payment" type="button">
-        <span class="cat-label">결제 요청</span>
-        <span class="cat-count" id="count-payment">0</span>
-      </button>
-      <button class="cat-card" data-category="shipping" type="button">
-        <span class="cat-label">배송</span>
-        <span class="cat-count" id="count-shipping">0</span>
-      </button>
-    </section>
-
-    <section class="toolbar">
-      <div class="search-box">
-        <input
-          id="searchInput"
-          type="search"
-          placeholder="제목, 발신자, 본문 키워드 검색..."
-          aria-label="메일 검색"
-        />
-      </div>
-
-      <div class="toolbar-right">
-        <label class="toggle-label">
-          <input id="notifyToggle" type="checkbox" />
-          <span>1분 간격 자동 확인 &amp; PC 알림</span>
-        </label>
-        <span>조회 범위: 최근 7일 받은편지함</span>
-      </div>
-    </section>
-
-    <section class="workspace">
-      <div class="panel">
-        <div class="panel-header">
-          <h2>구매·결제 메일 목록</h2>
-          <span id="listCountBadge" style="font-size: 12px; color: var(--text-light);">0건</span>
+  <main class="container">
+    <!-- ==================== 1. 대시보드 · 미수금 ==================== -->
+    <section id="tab-dashboard" class="tab-view active">
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <span class="kpi-label">총 미수금 (실시간)</span>
+          <span id="kpiUnpaidTotal" class="kpi-value danger">-</span>
+          <span id="kpiUnpaidSub" class="kpi-sub">미결제 항목 집계 중</span>
         </div>
-        <div id="mailList" class="mail-list">
-          <div class="empty-state">
-            상단에서 <strong>[Gmail 연결]</strong>을 누르거나 <strong>[모의 데이터 보기]</strong>로 화면을 테스트해 보세요.
+        <div class="kpi-card">
+          <span class="kpi-label">현재 주문 중 (입고 대기)</span>
+          <span id="kpiOrderingCount" class="kpi-value warning">-</span>
+          <span id="kpiOrderingSub" class="kpi-sub">주문일 있음 · 입고일 비어있음</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">미결제 건수</span>
+          <span id="kpiUnpaidCount" class="kpi-value primary">-</span>
+          <span id="kpiUnpaidCountSub" class="kpi-sub">결제일 미기재 구매 건</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">전체 누적 구매</span>
+          <span id="kpiTotalPurchases" class="kpi-value">-</span>
+          <span id="kpiTotalAmountSub" class="kpi-sub">15개 활성 업체 시트 합계</span>
+        </div>
+      </div>
+
+      <div class="dash-grid">
+        <div class="panel">
+          <div class="panel-header">
+            <h2>업체별 미수금 현황 (클릭하여 상세 보기)</h2>
+            <span id="vendorUnpaidBadge" style="font-size: 12px; color: var(--text-light);">15개 업체</span>
+          </div>
+          <div class="panel-body">
+            <div id="vendorUnpaidList" class="unpaid-list">
+              <div class="empty-state">스프레드시트에서 업체별 미수금을 불러오는 중입니다...</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h2>현재 진행 중인 주문 (최근 입고 대기)</h2>
+            <button id="btnGoOrders" type="button" style="padding: 5px 10px; font-size: 12px;">전체 보기</button>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>업체</th>
+                  <th>품목</th>
+                  <th>주문자</th>
+                  <th>주문일</th>
+                  <th class="num">금액</th>
+                </tr>
+              </thead>
+              <tbody id="dashOrderingBody">
+                <tr><td colspan="5" class="empty-state">불러오는 중...</td></tr>
+              </tbody>
+            </table>
           </div>
         </div>
       </div>
+    </section>
+
+    <!-- ==================== 2. 현재 주문 현황 ==================== -->
+    <section id="tab-orders" class="tab-view">
+      <div class="filter-bar">
+        <div class="sub-tabs">
+          <button class="sub-tab active" data-order-filter="ordering" type="button">입고 대기 중</button>
+          <button class="sub-tab" data-order-filter="unpaid_delivered" type="button">입고 완료 · 결제 대기</button>
+          <button class="sub-tab" data-order-filter="all_unpaid" type="button">전체 미결제</button>
+        </div>
+        <select id="ordersVendorFilter">
+          <option value="all">전체 업체</option>
+        </select>
+        <input id="ordersSearch" type="search" placeholder="품목, 주문자, 업체 검색..." />
+        <span id="ordersSummary" style="font-size: 13px; font-weight: 700; color: var(--text-muted);"></span>
+      </div>
 
       <div class="panel">
-        <div class="panel-header">
-          <h2>메일 상세 및 답장 초안</h2>
-        </div>
-        <div id="mailDetail" class="detail-body">
-          <div class="empty-state">왼쪽 목록에서 검토할 메일을 선택하세요.</div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>상태</th>
+                <th>업체</th>
+                <th>품목 (Item)</th>
+                <th>Cat# / 규격</th>
+                <th class="num">수량</th>
+                <th class="num">총액 (+VAT)</th>
+                <th>주문자</th>
+                <th>주문일</th>
+                <th>입고일</th>
+                <th>비고</th>
+              </tr>
+            </thead>
+            <tbody id="ordersTableBody">
+              <tr><td colspan="10" class="empty-state">불러오는 중...</td></tr>
+            </tbody>
+          </table>
         </div>
       </div>
+    </section>
+
+    <!-- ==================== 3. 구매 목록 · 횟수 ==================== -->
+    <section id="tab-purchases" class="tab-view">
+      <div class="filter-bar">
+        <div class="sub-tabs">
+          <button class="sub-tab active" data-purchase-view="list" type="button">전체 구매 목록</button>
+          <button class="sub-tab" data-purchase-view="frequency" type="button">품목별 구매 횟수</button>
+        </div>
+        <select id="purchasesVendorFilter">
+          <option value="all">전체 업체</option>
+        </select>
+        <select id="purchasesStatusFilter">
+          <option value="all">전체 상태</option>
+          <option value="ordering">입고 대기</option>
+          <option value="unpaid">미결제</option>
+          <option value="paid">결제 완료</option>
+        </select>
+        <input id="purchasesSearch" type="search" placeholder="품목명, 브랜드, Cat#, 주문자 검색..." />
+        <span id="purchasesSummary" style="font-size: 13px; font-weight: 700; color: var(--text-muted);"></span>
+      </div>
+
+      <div id="purchaseListPanel" class="panel">
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>상태</th>
+                <th>업체</th>
+                <th>품목 (Item)</th>
+                <th>브랜드 / Cat#</th>
+                <th class="num">수량</th>
+                <th class="num">총액</th>
+                <th>주문자</th>
+                <th>주문일</th>
+                <th>입고일</th>
+                <th>결제일</th>
+              </tr>
+            </thead>
+            <tbody id="purchasesTableBody">
+              <tr><td colspan="10" class="empty-state">불러오는 중...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="purchaseFreqPanel" class="panel" style="display: none;">
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>순위</th>
+                <th>품목 (Item)</th>
+                <th>브랜드 / Cat#</th>
+                <th>주요 업체</th>
+                <th class="num">구매 횟수</th>
+                <th class="num">누적 수량</th>
+                <th class="num">누적 금액</th>
+                <th>최근 주문일</th>
+              </tr>
+            </thead>
+            <tbody id="frequencyTableBody">
+              <tr><td colspan="8" class="empty-state">집계 중...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 4. 업체 연락처 ==================== -->
+    <section id="tab-contacts" class="tab-view">
+      <div class="filter-bar">
+        <input id="contactsSearch" type="search" placeholder="업체명, 담당자, 전화번호, 주 주문내역 검색..." />
+        <span id="contactsCount" style="font-size: 13px; font-weight: 700; color: var(--text-muted);"></span>
+      </div>
+      <div id="contactsGrid" class="contacts-grid">
+        <div class="empty-state">업체 연락처를 불러오는 중...</div>
+      </div>
+    </section>
+
+    <!-- ==================== 5. Gmail 메일 검토 ==================== -->
+    <section id="tab-gmail" class="tab-view">
+      <div class="notice-banner">
+        <span>
+          <strong>Gmail 읽기 전용 연결:</strong> 최근 7일 구매·결제 메일을 분류하고 초안을 복사한 뒤
+          <strong>[Gmail 원문 열기]</strong>에서 랩장이 직접 발송합니다.
+        </span>
+        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+          <span id="connectionStatus" class="status-pill">
+            <span class="dot"></span>
+            <span id="connectionStatusText">연결 안 됨</span>
+          </span>
+          <button id="btnDemo" type="button">모의 데이터</button>
+          <button id="btnSettings" type="button">OAuth 설정</button>
+          <button id="btnConnect" class="btn-primary" type="button">Gmail 연결</button>
+          <button id="btnRefresh" type="button" disabled>새로고침</button>
+          <button id="btnDisconnect" class="btn-danger" type="button" style="display: none;">연결 해제</button>
+        </div>
+      </div>
+
+      <section class="category-grid" aria-label="카테고리별 집계">
+        <button class="cat-card active" data-category="all" type="button">
+          <span class="cat-label">전체</span>
+          <span class="cat-count" id="count-all">0</span>
+        </button>
+        <button class="cat-card" data-category="quote" type="button">
+          <span class="cat-label">견적</span>
+          <span class="cat-count" id="count-quote">0</span>
+        </button>
+        <button class="cat-card" data-category="order" type="button">
+          <span class="cat-label">발주</span>
+          <span class="cat-count" id="count-order">0</span>
+        </button>
+        <button class="cat-card" data-category="invoice" type="button">
+          <span class="cat-label">청구·증빙</span>
+          <span class="cat-count" id="count-invoice">0</span>
+        </button>
+        <button class="cat-card" data-category="payment" type="button">
+          <span class="cat-label">결제 요청</span>
+          <span class="cat-count" id="count-payment">0</span>
+        </button>
+        <button class="cat-card" data-category="shipping" type="button">
+          <span class="cat-label">배송</span>
+          <span class="cat-count" id="count-shipping">0</span>
+        </button>
+      </section>
+
+      <section class="toolbar">
+        <div class="search-box">
+          <input id="searchInput" type="search" placeholder="제목, 발신자, 본문 키워드 검색..." />
+        </div>
+        <div class="toolbar-right">
+          <label class="toggle-label">
+            <input id="notifyToggle" type="checkbox" />
+            <span>1분 간격 자동 확인 &amp; PC 알림</span>
+          </label>
+          <span id="lastCheckedText">마지막 확인: -</span>
+        </div>
+      </section>
+
+      <section class="workspace">
+        <div class="panel">
+          <div class="panel-header">
+            <h2>구매·결제 메일 목록</h2>
+            <span id="listCountBadge" style="font-size: 12px; color: var(--text-light);">0건</span>
+          </div>
+          <div id="mailList" class="mail-list">
+            <div class="empty-state">
+              상단에서 <strong>[Gmail 연결]</strong>을 누르거나 <strong>[모의 데이터]</strong>로 확인해 보세요.
+            </div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h2>메일 상세 및 답장 초안</h2>
+          </div>
+          <div id="mailDetail" class="detail-body">
+            <div class="empty-state">왼쪽 목록에서 검토할 메일을 선택하세요.</div>
+          </div>
+        </div>
+      </section>
     </section>
   </main>
 
@@ -117,14 +316,9 @@
       <h3 id="settingsTitle">Google OAuth 클라이언트 설정</h3>
       <p>
         Google Cloud Console에서 발급한 <strong>OAuth 2.0 웹 클라이언트 ID</strong>를 입력하세요.
-        입력한 값은 현재 브라우저의 <code>localStorage</code>에 저장됩니다.
       </p>
       <label for="clientIdInput">Google OAuth Client ID</label>
-      <input
-        id="clientIdInput"
-        type="text"
-        placeholder="예: 1234567890-abcdefg.apps.googleusercontent.com"
-      />
+      <input id="clientIdInput" type="text" placeholder="예: 1234567890-abcdefg.apps.googleusercontent.com" />
       <div class="modal-actions">
         <button id="btnCloseModal" type="button">취소</button>
         <button id="btnSaveClientId" class="btn-primary" type="button">저장</button>
@@ -135,6 +329,7 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="./config.js"></script>
+  <script src="./sheets.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>
