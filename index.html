@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>LDM LAB P2P · 구매·결제 관리</title>
   <link rel="stylesheet" href="./styles.css" />
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -14,21 +15,14 @@
         <div class="brand-badge">P2P</div>
         <div>
           <h1>LDM LAB 구매·결제 관리</h1>
-          <p id="sheetSyncStatus">스프레드시트 데이터 불러오는 중...</p>
+          <p id="sheetSyncStatus">데이터 불러오는 중...</p>
         </div>
       </div>
 
       <div class="topbar-actions">
-        <button id="btnSyncSheets" class="btn-primary" type="button">시트 새로고침</button>
-        <a
-          id="btnOpenSheet"
-          class="btn-link"
-          href="https://docs.google.com/spreadsheets/d/1JcnjUnHdWoy7ZzBRZmgku9boFxIco9WbSWKSQxy4GD8/edit"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          원본 시트 열기 ↗
-        </a>
+        <button id="btnNewOrder" class="btn-primary" type="button">+ 신규 주문 등록</button>
+        <button id="btnExportExcel" type="button">엑셀(.xlsx) 내보내기</button>
+        <button id="btnSyncSheets" type="button">시트 불러오기</button>
       </div>
     </div>
   </header>
@@ -63,21 +57,21 @@
           <span id="kpiUnpaidCountSub" class="kpi-sub">결제일 미기재 구매 건</span>
         </div>
         <div class="kpi-card">
-          <span class="kpi-label">전체 누적 구매</span>
+          <span class="kpi-label">활성 카테고리 누적 구매</span>
           <span id="kpiTotalPurchases" class="kpi-value">-</span>
-          <span id="kpiTotalAmountSub" class="kpi-sub">15개 활성 업체 시트 합계</span>
+          <span id="kpiTotalAmountSub" class="kpi-sub">최근 2년 활성 업체 + 반복 구매 승격</span>
         </div>
       </div>
 
       <div class="dash-grid">
         <div class="panel">
           <div class="panel-header">
-            <h2>업체별 미수금 현황 (클릭하여 상세 보기)</h2>
-            <span id="vendorUnpaidBadge" style="font-size: 12px; color: var(--text-light);">15개 업체</span>
+            <h2>활성 업체별 미수금 현황 (클릭하여 상세 보기)</h2>
+            <span id="vendorUnpaidBadge" style="font-size: 12px; color: var(--text-light);">활성 업체</span>
           </div>
           <div class="panel-body">
             <div id="vendorUnpaidList" class="unpaid-list">
-              <div class="empty-state">스프레드시트에서 업체별 미수금을 불러오는 중입니다...</div>
+              <div class="empty-state">데이터를 불러오는 중입니다...</div>
             </div>
           </div>
         </div>
@@ -96,10 +90,11 @@
                   <th>주문자</th>
                   <th>주문일</th>
                   <th class="num">금액</th>
+                  <th>처리</th>
                 </tr>
               </thead>
               <tbody id="dashOrderingBody">
-                <tr><td colspan="5" class="empty-state">불러오는 중...</td></tr>
+                <tr><td colspan="6" class="empty-state">불러오는 중...</td></tr>
               </tbody>
             </table>
           </div>
@@ -136,7 +131,7 @@
                 <th>주문자</th>
                 <th>주문일</th>
                 <th>입고일</th>
-                <th>비고</th>
+                <th>처리</th>
               </tr>
             </thead>
             <tbody id="ordersTableBody">
@@ -182,10 +177,11 @@
                 <th>주문일</th>
                 <th>입고일</th>
                 <th>결제일</th>
+                <th>관리</th>
               </tr>
             </thead>
             <tbody id="purchasesTableBody">
-              <tr><td colspan="10" class="empty-state">불러오는 중...</td></tr>
+              <tr><td colspan="11" class="empty-state">불러오는 중...</td></tr>
             </tbody>
           </table>
         </div>
@@ -218,6 +214,7 @@
     <section id="tab-contacts" class="tab-view">
       <div class="filter-bar">
         <input id="contactsSearch" type="search" placeholder="업체명, 담당자, 전화번호, 주 주문내역 검색..." />
+        <button id="btnAddContact" class="btn-primary" type="button">+ 업체 연락처 추가</button>
         <span id="contactsCount" style="font-size: 13px; font-weight: 700; color: var(--text-muted);"></span>
       </div>
       <div id="contactsGrid" class="contacts-grid">
@@ -310,13 +307,98 @@
     </section>
   </main>
 
+  <!-- 신규 주문 등록 모달 -->
+  <div id="orderModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="orderModalTitle">
+    <div class="modal" style="max-width: 560px; max-height: 90vh; overflow-y: auto;">
+      <h3 id="orderModalTitle">신규 주문 등록</h3>
+      <p>로그인 없이 바로 등록되며 브라우저에 자동 저장되고 엑셀(.xlsx)로 내보낼 수 있습니다.</p>
+
+      <label for="ordVendor">업체명 (직접 입력 또는 선택)</label>
+      <input id="ordVendor" list="vendorDatalist" placeholder="예: 네이처사이언스, BTB(동인)" />
+      <datalist id="vendorDatalist"></datalist>
+
+      <label for="ordItem">품목명 (Item) *</label>
+      <input id="ordItem" type="text" placeholder="예: 15ml conical tube" />
+
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+        <div>
+          <label for="ordBrand">브랜드 (Brand)</label>
+          <input id="ordBrand" type="text" placeholder="예: SPL" />
+        </div>
+        <div>
+          <label for="ordCatalog">Cat#</label>
+          <input id="ordCatalog" type="text" placeholder="예: 50015" />
+        </div>
+      </div>
+
+      <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px;">
+        <div>
+          <label for="ordSize">규격 (Size & Unit)</label>
+          <input id="ordSize" type="text" placeholder="예: 500/box" />
+        </div>
+        <div>
+          <label for="ordQty">수량</label>
+          <input id="ordQty" type="number" min="1" value="1" />
+        </div>
+        <div>
+          <label for="ordPrice">단가 (-VAT, 원)</label>
+          <input id="ordPrice" type="number" min="0" value="0" />
+        </div>
+      </div>
+
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+        <div>
+          <label for="ordPurchaser">주문자</label>
+          <input id="ordPurchaser" type="text" placeholder="예: 이승환" />
+        </div>
+        <div>
+          <label for="ordDate">주문일</label>
+          <input id="ordDate" type="date" />
+        </div>
+      </div>
+
+      <label for="ordNote">비고 (Note)</label>
+      <input id="ordNote" type="text" placeholder="선택 입력" />
+
+      <div style="font-size: 13px; color: var(--primary); font-weight: 700; margin-bottom: 12px;">
+        예상 총액 (+VAT 10%): <span id="ordTotalPreview">0원</span>
+      </div>
+
+      <div class="modal-actions">
+        <button id="btnCloseOrderModal" type="button">취소</button>
+        <button id="btnSaveOrder" class="btn-primary" type="button">주문 등록</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 업체 연락처 추가 모달 -->
+  <div id="contactModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="contactModalTitle">
+    <div class="modal">
+      <h3 id="contactModalTitle">업체 연락처 추가</h3>
+      <label for="cntVendor">업체명 *</label>
+      <input id="cntVendor" type="text" placeholder="예: (주)바이오사이언스" />
+      <label for="cntRep">담당자 이름</label>
+      <input id="cntRep" type="text" placeholder="예: 홍길동" />
+      <label for="cntPhone">전화번호</label>
+      <input id="cntPhone" type="text" placeholder="예: 010-1234-5678" />
+      <label for="cntEmail">이메일</label>
+      <input id="cntEmail" type="email" placeholder="예: sales@example.com" />
+      <label for="cntMethod">컨택 방법</label>
+      <input id="cntMethod" type="text" placeholder="예: 메일, 문자" />
+      <label for="cntMainItems">주 주문내역</label>
+      <input id="cntMainItems" type="text" placeholder="예: 시약, 팁, 튜브" />
+      <div class="modal-actions">
+        <button id="btnCloseContactModal" type="button">취소</button>
+        <button id="btnSaveContact" class="btn-primary" type="button">저장</button>
+      </div>
+    </div>
+  </div>
+
   <!-- OAuth Client ID 설정 모달 -->
   <div id="settingsModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
     <div class="modal">
       <h3 id="settingsTitle">Google OAuth 클라이언트 설정</h3>
-      <p>
-        Google Cloud Console에서 발급한 <strong>OAuth 2.0 웹 클라이언트 ID</strong>를 입력하세요.
-      </p>
+      <p>Google Cloud Console에서 발급한 <strong>OAuth 2.0 웹 클라이언트 ID</strong>를 입력하세요.</p>
       <label for="clientIdInput">Google OAuth Client ID</label>
       <input id="clientIdInput" type="text" placeholder="예: 1234567890-abcdefg.apps.googleusercontent.com" />
       <div class="modal-actions">
