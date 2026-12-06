@@ -6,7 +6,7 @@
  */
 window.LDM_CONFIG = {
   // 예: '1234567890-abcdefg.apps.googleusercontent.com'
-  GOOGLE_CLIENT_ID: '',
+  GOOGLE_CLIENT_ID: '762522155512-25a7ubsdsj5inesni1ttup492tlago1v.apps.googleusercontent.com',
   // 자동 확인 주기 (기본 1분 = 60000ms)
   POLL_INTERVAL_MS: 60000,
   // 최근 조회 기간 (일)
