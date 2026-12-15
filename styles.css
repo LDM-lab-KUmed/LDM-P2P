@@ -470,7 +470,77 @@ table.data-table tr:hover td {
 
 .pill-ordering { background: #fef3c7; color: #92400e; }
 .pill-unpaid { background: #fee2e2; color: #b91c1c; }
+.pill-partial { background: #ffedd5; color: #c2410c; }
 .pill-paid { background: #dcfce7; color: #166534; }
+.pill-legacy { background: #e2e8f0; color: #475569; }
+.pill-stock { background: #e0e7ff; color: #3730a3; }
+
+.kpi-card.clickable {
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.kpi-card.clickable:hover {
+  border-color: #93c5fd;
+  background: var(--primary-soft);
+}
+
+.dash-stock-panel {
+  margin-top: 16px;
+}
+
+.stock-qty-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 110px;
+}
+
+.stock-bar-track {
+  height: 6px;
+  background: var(--surface-subtle);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.stock-bar-fill {
+  height: 100%;
+  background: #4f46e5;
+  border-radius: 999px;
+}
+
+.stock-bar-fill.low {
+  background: #d97706;
+}
+
+.stock-bar-fill.empty {
+  background: #94a3b8;
+}
+
+.history-box {
+  background: var(--surface-subtle);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  font-size: 12px;
+  color: var(--text-muted);
+  max-height: 130px;
+  overflow-y: auto;
+}
+
+.history-box ul {
+  margin: 4px 0 0;
+  padding-left: 16px;
+}
+
+.history-box li {
+  margin-bottom: 2px;
+}
+
+.amount-sub {
+  font-size: 11px;
+  line-height: 1.35;
+}
 
 /* Contacts Grid */
 .contacts-grid {

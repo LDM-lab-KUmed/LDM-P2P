@@ -31,9 +31,10 @@
     <div class="nav-inner">
       <button class="nav-tab active" data-tab="dashboard" type="button">대시보드 · 미수금</button>
       <button class="nav-tab" data-tab="orders" type="button">현재 주문 현황</button>
+      <button class="nav-tab" data-tab="stocks" type="button">선결제 스톡 (Stock)</button>
       <button class="nav-tab" data-tab="purchases" type="button">구매 목록 · 횟수</button>
       <button class="nav-tab" data-tab="contacts" type="button">업체 연락처</button>
-      <button class="nav-tab" data-tab="gmail" type="button">Gmail 메일 검토</button>
+      <button class="nav-tab" data-tab="gmail" type="button" style="display: none;">Gmail 메일 검토</button>
     </div>
   </nav>
 
@@ -44,17 +45,17 @@
         <div class="kpi-card">
           <span class="kpi-label">총 미수금 (실시간)</span>
           <span id="kpiUnpaidTotal" class="kpi-value danger">-</span>
-          <span id="kpiUnpaidSub" class="kpi-sub">미결제 항목 집계 중</span>
+          <span id="kpiUnpaidSub" class="kpi-sub">과거 미수금 리셋 · 신규 주문부터 누적</span>
         </div>
         <div class="kpi-card">
           <span class="kpi-label">현재 주문 중 (입고 대기)</span>
           <span id="kpiOrderingCount" class="kpi-value warning">-</span>
-          <span id="kpiOrderingSub" class="kpi-sub">주문일 있음 · 입고일 비어있음</span>
+          <span id="kpiOrderingSub" class="kpi-sub">2026-11 이후 주문 · 과거기록 제외</span>
         </div>
-        <div class="kpi-card">
-          <span class="kpi-label">미결제 건수</span>
-          <span id="kpiUnpaidCount" class="kpi-value primary">-</span>
-          <span id="kpiUnpaidCountSub" class="kpi-sub">결제일 미기재 구매 건</span>
+        <div id="kpiStockCard" class="kpi-card clickable" title="선결제 스톡 탭으로 이동">
+          <span class="kpi-label">선결제 스톡 (Stock)</span>
+          <span id="kpiStockCount" class="kpi-value primary">-</span>
+          <span id="kpiStockSub" class="kpi-sub">잔여 스톡 항목 집계 중</span>
         </div>
         <div class="kpi-card">
           <span class="kpi-label">활성 카테고리 누적 구매</span>
@@ -78,7 +79,7 @@
 
         <div class="panel">
           <div class="panel-header">
-            <h2>현재 진행 중인 주문 (최근 입고 대기)</h2>
+            <h2>현재 진행 중인 주문 (2026-11 이후 입고 대기)</h2>
             <button id="btnGoOrders" type="button" style="padding: 5px 10px; font-size: 12px;">전체 보기</button>
           </div>
           <div class="table-wrap">
@@ -98,6 +99,33 @@
               </tbody>
             </table>
           </div>
+        </div>
+      </div>
+
+      <div class="panel dash-stock-panel">
+        <div class="panel-header">
+          <h2>선결제 스톡 (Stock) 보유 현황</h2>
+          <div style="display: flex; align-items: center; gap: 6px;">
+            <button id="btnDashAddStock" class="btn-primary" type="button" style="padding: 5px 10px; font-size: 12px;">+ 선결제 스톡 등록</button>
+            <button id="btnGoStocks" type="button" style="padding: 5px 10px; font-size: 12px;">전체 보기</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>업체</th>
+                <th>품목 (Item)</th>
+                <th>Cat# / 규격</th>
+                <th>잔여 / 총 수량</th>
+                <th>비고</th>
+                <th>관리</th>
+              </tr>
+            </thead>
+            <tbody id="dashStockBody">
+              <tr><td colspan="6" class="empty-state">선결제 스톡 항목을 확인하는 중...</td></tr>
+            </tbody>
+          </table>
         </div>
       </div>
     </section>
@@ -142,7 +170,47 @@
       </div>
     </section>
 
-    <!-- ==================== 3. 구매 목록 · 횟수 ==================== -->
+    <!-- ==================== 3. 선결제 스톡 (Stock) ==================== -->
+    <section id="tab-stocks" class="tab-view">
+      <div class="filter-bar">
+        <div class="sub-tabs">
+          <button class="sub-tab active" data-stock-filter="active" type="button">보유 중 (잔여)</button>
+          <button class="sub-tab" data-stock-filter="depleted" type="button">소진 완료</button>
+          <button class="sub-tab" data-stock-filter="all" type="button">전체 스톡</button>
+        </div>
+        <select id="stocksVendorFilter">
+          <option value="all">전체 업체</option>
+        </select>
+        <input id="stocksSearch" type="search" placeholder="품목, 업체, 비고 검색..." />
+        <button id="btnAddStock" class="btn-primary" type="button">+ 선결제 스톡 등록</button>
+        <span id="stocksSummary" style="font-size: 13px; font-weight: 700; color: var(--text-muted);"></span>
+      </div>
+
+      <div class="panel">
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>상태</th>
+                <th>업체</th>
+                <th>품목 (Item)</th>
+                <th>브랜드 / Cat# / 규격</th>
+                <th>잔여 / 총 수량</th>
+                <th class="num">선결제 금액</th>
+                <th>결제/등록일</th>
+                <th>비고 / 최근 수령</th>
+                <th>관리</th>
+              </tr>
+            </thead>
+            <tbody id="stocksTableBody">
+              <tr><td colspan="9" class="empty-state">선결제 스톡 항목이 없습니다.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 4. 구매 목록 · 횟수 ==================== -->
     <section id="tab-purchases" class="tab-view">
       <div class="filter-bar">
         <div class="sub-tabs">
@@ -155,8 +223,10 @@
         <select id="purchasesStatusFilter">
           <option value="all">전체 상태</option>
           <option value="ordering">입고 대기</option>
+          <option value="partial">부분 결제</option>
           <option value="unpaid">미결제</option>
           <option value="paid">결제 완료</option>
+          <option value="legacy">과거기록 (2026-11 이전)</option>
         </select>
         <input id="purchasesSearch" type="search" placeholder="품목명, 브랜드, Cat#, 주문자 검색..." />
         <span id="purchasesSummary" style="font-size: 13px; font-weight: 700; color: var(--text-muted);"></span>
@@ -222,8 +292,8 @@
       </div>
     </section>
 
-    <!-- ==================== 5. Gmail 메일 검토 ==================== -->
-    <section id="tab-gmail" class="tab-view">
+    <!-- ==================== 5. Gmail 메일 검토 (홀딩: 메뉴 숨김) ==================== -->
+    <section id="tab-gmail" class="tab-view" style="display: none;" aria-hidden="true">
       <div class="notice-banner">
         <span>
           <strong>Gmail 읽기 전용 연결:</strong> 최근 7일 구매·결제 메일을 분류하고 초안을 복사한 뒤
@@ -311,7 +381,7 @@
   <div id="orderModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="orderModalTitle">
     <div class="modal" style="max-width: 560px; max-height: 90vh; overflow-y: auto;">
       <h3 id="orderModalTitle">신규 주문 등록</h3>
-      <p>로그인 없이 바로 등록되며 브라우저에 자동 저장되고 엑셀(.xlsx)로 내보낼 수 있습니다.</p>
+      <p>신규 등록한 주문부터 미수금이 누적되며, 입고완료 · 부분결제 · 결제완료 처리 및 엑셀(.xlsx) 내보내기가 가능합니다.</p>
 
       <label for="ordVendor">업체명 (직접 입력 또는 선택)</label>
       <input id="ordVendor" list="vendorDatalist" placeholder="예: 네이처사이언스, BTB(동인)" />
@@ -367,6 +437,141 @@
       <div class="modal-actions">
         <button id="btnCloseOrderModal" type="button">취소</button>
         <button id="btnSaveOrder" class="btn-primary" type="button">주문 등록</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 부분결제 모달 -->
+  <div id="partialPayModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="partialPayTitle">
+    <div class="modal" style="max-width: 480px;">
+      <h3 id="partialPayTitle">부분결제 처리</h3>
+      <p id="partialPaySummary">-</p>
+      <div id="partialPayHistory" class="history-box" style="display: none;"></div>
+
+      <label for="partialPayAmount">이번 결제 금액 (원) *</label>
+      <input id="partialPayAmount" type="number" min="1" placeholder="결제 금액 입력" />
+
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+        <div>
+          <label for="partialPayDate">결제일</label>
+          <input id="partialPayDate" type="date" />
+        </div>
+        <div>
+          <label for="partialPayMemo">메모</label>
+          <input id="partialPayMemo" type="text" placeholder="예: 1차 계좌이체, 카드" />
+        </div>
+      </div>
+
+      <div style="font-size: 13px; color: var(--danger); font-weight: 700; margin-bottom: 14px;">
+        결제 후 미수 잔액: <span id="partialPayRemainingPreview">0원</span>
+      </div>
+
+      <div class="modal-actions">
+        <button id="btnClosePartialPayModal" type="button">취소</button>
+        <button id="btnSavePartialPay" class="btn-primary" type="button">부분결제 저장</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 선결제 스톡 등록 모달 -->
+  <div id="stockModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="stockModalTitle">
+    <div class="modal" style="max-width: 540px; max-height: 90vh; overflow-y: auto;">
+      <h3 id="stockModalTitle">선결제 스톡 (Stock) 등록</h3>
+      <p>선결제 후 분할 수령하는 물품의 잔여 수량을 등록하고 수령 시마다 차감 관리합니다.</p>
+
+      <label for="stkVendor">업체명 (직접 입력 또는 선택)</label>
+      <input id="stkVendor" list="vendorDatalist" placeholder="예: 네이처사이언스, BTB(동인)" />
+
+      <label for="stkItem">품목명 (Item) *</label>
+      <input id="stkItem" type="text" placeholder="예: 15ml conical tube" />
+
+      <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px;">
+        <div>
+          <label for="stkBrand">브랜드</label>
+          <input id="stkBrand" type="text" placeholder="예: SPL" />
+        </div>
+        <div>
+          <label for="stkCatalog">Cat#</label>
+          <input id="stkCatalog" type="text" placeholder="예: 50015" />
+        </div>
+        <div>
+          <label for="stkSize">규격</label>
+          <input id="stkSize" type="text" placeholder="예: 500/box" />
+        </div>
+      </div>
+
+      <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px;">
+        <div>
+          <label for="stkTotalQty">총 스톡 수량 *</label>
+          <input id="stkTotalQty" type="number" min="1" value="10" />
+        </div>
+        <div>
+          <label for="stkRemainingQty">현재 잔여 수량 *</label>
+          <input id="stkRemainingQty" type="number" min="0" value="10" />
+        </div>
+        <div>
+          <label for="stkUnit">단위</label>
+          <input id="stkUnit" type="text" value="개" placeholder="개, box, pack" />
+        </div>
+      </div>
+
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+        <div>
+          <label for="stkAmount">선결제 금액 (+VAT, 원)</label>
+          <input id="stkAmount" type="number" min="0" value="0" />
+        </div>
+        <div>
+          <label for="stkDate">선결제일</label>
+          <input id="stkDate" type="date" />
+        </div>
+      </div>
+
+      <label for="stkNote">비고 (Note)</label>
+      <input id="stkNote" type="text" placeholder="예: 선결제 stock 10박스 보관" />
+
+      <div class="modal-actions">
+        <button id="btnCloseStockModal" type="button">취소</button>
+        <button id="btnSaveStock" class="btn-primary" type="button">스톡 등록</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 스톡 수령 차감 모달 -->
+  <div id="deductStockModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="deductStockTitle">
+    <div class="modal" style="max-width: 460px;">
+      <h3 id="deductStockTitle">선결제 스톡 수령 차감</h3>
+      <p id="deductStockSummary">-</p>
+      <div id="deductStockHistory" class="history-box" style="display: none;"></div>
+
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+        <div>
+          <label for="deductQty">수령(차감) 수량 *</label>
+          <input id="deductQty" type="number" min="1" value="1" />
+        </div>
+        <div>
+          <label for="deductDate">수령일</label>
+          <input id="deductDate" type="date" />
+        </div>
+      </div>
+
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+        <div>
+          <label for="deductRecipient">수령인</label>
+          <input id="deductRecipient" type="text" placeholder="예: 홍길동" />
+        </div>
+        <div>
+          <label for="deductMemo">메모</label>
+          <input id="deductMemo" type="text" placeholder="선택 입력" />
+        </div>
+      </div>
+
+      <div style="font-size: 13px; color: var(--primary); font-weight: 700; margin-bottom: 14px;">
+        차감 후 잔여 수량: <span id="deductAfterPreview">-</span>
+      </div>
+
+      <div class="modal-actions">
+        <button id="btnCloseDeductModal" type="button">취소</button>
+        <button id="btnSaveDeduct" class="btn-primary" type="button">수령 차감</button>
       </div>
     </div>
   </div>
