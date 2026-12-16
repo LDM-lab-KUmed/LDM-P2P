@@ -3,9 +3,11 @@
   const SPREADSHEET_ID = cfg.SPREADSHEET_ID;
   const VENDOR_SHEETS = cfg.VENDOR_SHEETS || [];
   const CONTACTS_SHEET = cfg.CONTACTS_SHEET || '업체 전화번호';
-  const STORAGE_KEY = 'ldm_p2p_local_data_v3';
+  const STORAGE_KEY = 'ldm_p2p_local_data_v4';
+  const V3_STORAGE_KEY = 'ldm_p2p_local_data_v3';
   const V2_STORAGE_KEY = 'ldm_p2p_local_data_v2';
   const LEGACY_STORAGE_KEY = 'ldm_p2p_local_data_v1';
+  const UNPAID_CUTOFF_DATE = '2026-11-01'; // 2026-11-01 이후 주문 건부터 미수금 책정 (이전 시트 건은 리셋)
   const ORDERING_CUTOFF_DATE = '2026-11-01'; // 2026-11-01 이전 시트 미입고 기록은 과거기록 처리
   const INACTIVE_CUTOFF_YEAR = new Date().getFullYear() - 2; // 최근 2년 이내 거래 없는 업체는 주카테고리 제외
   const PROMOTE_MIN_COUNT = 3; // 기타업체에서 3회 이상 반복 구매 시 별도 주카테고리로 승격
@@ -155,6 +157,25 @@
     return str;
   }
 
+  function toValidIsoDate(raw) {
+    const str = normalizeIsoDate(raw);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(str)) return '';
+    const yr = Number(str.slice(0, 4));
+    const mo = Number(str.slice(5, 7));
+    const da = Number(str.slice(8, 10));
+    const maxYear = new Date().getFullYear() + 1;
+    if (yr < 2015 || yr > maxYear || mo < 1 || mo > 12 || da < 1 || da > 31) return '';
+    return str;
+  }
+
+  function normalizePaymentDate(raw) {
+    const str = String(raw || '').trim();
+    if (!str) return '';
+    // 시트 결제일 칸에 'x', '-', '미결제' 등이 적혀 있으면 미결제로 처리
+    if (/^(x|no|none|-+|미결제|미납|미정|없음|대기)$/i.test(str)) return '';
+    return normalizeIsoDate(str);
+  }
+
   function formatDateStr(val, formatted) {
     if (val === null || val === undefined || val === '') return '';
     if (typeof val === 'string' && val.startsWith('Date(')) {
@@ -183,9 +204,15 @@
     return item.source === 'local' || String(item.id || '').startsWith('local-');
   }
 
+  /**
+   * 2026-11-01 이전 시트 과거 건만 미수금 리셋(0원) 처리
+   * -> 2026-11-01 이후 시트 주문 건 + 웹에서 신규 등록한 주문은 미수금 책정!
+   */
   function isLegacyUnpaidReset(item) {
-    if (typeof item.isLegacyUnpaidReset === 'boolean') return item.isLegacyUnpaidReset;
-    return !isLocalItem(item);
+    if (isLocalItem(item)) return false;
+    const od = toValidIsoDate(item.orderDate);
+    if (!od) return true;
+    return od < UNPAID_CUTOFF_DATE;
   }
 
   /**
@@ -195,15 +222,50 @@
   function isLegacyUnreceived(item) {
     if (isLocalItem(item)) return false;
     if (item.deliveryDate) return false;
-    const d = normalizeIsoDate(item.orderDate);
-    if (!d || !/^\d{4}-\d{2}-\d{2}$/.test(d)) return true;
+    const d = toValidIsoDate(item.orderDate);
+    if (!d) return true;
     return d < ORDERING_CUTOFF_DATE;
   }
 
   /**
+   * 최신 날짜순(수정순) 정렬용 기준 날짜 산출
+   * (최근 수정일 / 결제일 / 입고일 / 주문일 중 가장 최신 유효 날짜)
+   */
+  function getLatestActivityDate(item) {
+    const candidates = [
+      item.updatedAt ? toValidIsoDate(String(item.updatedAt).slice(0, 10)) : '',
+      toValidIsoDate(item.paymentDate),
+      toValidIsoDate(item.deliveryDate),
+      toValidIsoDate(item.orderDate),
+    ];
+    if (Array.isArray(item.paymentHistory)) {
+      for (const h of item.paymentHistory) {
+        if (h && h.date) candidates.push(toValidIsoDate(h.date));
+      }
+    }
+    let best = '';
+    for (const c of candidates) {
+      if (c && c > best) best = c;
+    }
+    return best;
+  }
+
+  function compareItemsByLatestModified(a, b) {
+    const dateDiff = getLatestActivityDate(b).localeCompare(getLatestActivityDate(a));
+    if (dateDiff !== 0) return dateDiff;
+    const updDiff = String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''));
+    if (updDiff !== 0) return updDiff;
+    const ordDiff = toValidIsoDate(b.orderDate).localeCompare(toValidIsoDate(a.orderDate));
+    if (ordDiff !== 0) return ordDiff;
+    const rowA = typeof a.sheetRowIndex === 'number' ? a.sheetRowIndex : -1;
+    const rowB = typeof b.sheetRowIndex === 'number' ? b.sheetRowIndex : -1;
+    return rowB - rowA;
+  }
+
+  /**
    * 항목별 잔여 미수금 계산:
-   * - 기존 구글 스프레드시트 과거 데이터는 미수금 전부 리셋 (0원)
-   * - [+ 신규 주문 등록]으로 입력한 주문부터 미수금 누적 (부분결제 반영)
+   * - 2026-11-01 이전 시트 과거 데이터는 미수금 리셋 (0원)
+   * - 2026-11-01 이후 시트 주문 건 + [+ 신규 주문 등록] 주문은 미수금 책정 (부분결제 반영)
    */
   function getPaidAmount(item) {
     const total = Math.max(0, Math.round(item.totalPrice || 0));
@@ -238,23 +300,35 @@
   function normalizeItem(raw) {
     const local = isLocalItem(raw);
     const totalPrice = Math.max(0, Math.round(parseNumber(raw.totalPrice)));
+    const orderDate = normalizeIsoDate(raw.orderDate);
+    const deliveryDate = normalizeIsoDate(raw.deliveryDate);
+    const paymentDate = normalizePaymentDate(raw.paymentDate);
+
     const item = {
       ...raw,
       source: local ? 'local' : 'sheet',
-      isLegacyUnpaidReset: !local,
-      orderDate: normalizeIsoDate(raw.orderDate),
-      deliveryDate: normalizeIsoDate(raw.deliveryDate),
-      paymentDate: normalizeIsoDate(raw.paymentDate),
+      orderDate,
+      deliveryDate,
+      paymentDate,
       totalPrice,
       paymentHistory: Array.isArray(raw.paymentHistory) ? raw.paymentHistory : [],
     };
-    item.paidAmount = local
-      ? typeof raw.paidAmount === 'number' && Number.isFinite(raw.paidAmount)
-        ? Math.min(totalPrice, Math.max(0, Math.round(raw.paidAmount)))
-        : item.paymentDate
-        ? totalPrice
-        : 0
-      : totalPrice;
+    const legacyReset = isLegacyUnpaidReset(item);
+    item.isLegacyUnpaidReset = legacyReset;
+
+    if (legacyReset) {
+      item.paidAmount = totalPrice;
+    } else if (local || raw.localEdited) {
+      item.paidAmount =
+        typeof raw.paidAmount === 'number' && Number.isFinite(raw.paidAmount)
+          ? Math.min(totalPrice, Math.max(0, Math.round(raw.paidAmount)))
+          : paymentDate
+          ? totalPrice
+          : 0;
+    } else {
+      // 2026-11-01 이후 시트 건: 결제일이 비어 있으면(또는 'x') 미수금으로 책정
+      item.paidAmount = paymentDate ? totalPrice : 0;
+    }
     item.status = computeStatus(item);
     return item;
   }
@@ -342,7 +416,7 @@
       const obj = normalizeItem({
         id: `${sheetName}-${i}-${orderDate}-${rawItem.slice(0, 12)}`,
         source: 'sheet',
-        isLegacyUnpaidReset: true,
+        sheetRowIndex: i,
         originSheet: sheetName,
         category: sheetName,
         vendor,
@@ -354,7 +428,6 @@
         qtyRaw: qtyRaw || String(qty),
         priceNoVat,
         totalPrice,
-        paidAmount: totalPrice,
         paymentHistory: [],
         purchaser,
         orderDate,
@@ -776,6 +849,7 @@
     if (!item) return;
     item.deliveryDate = todayStr();
     item.localEdited = true;
+    item.updatedAt = new Date().toISOString();
     item.status = computeStatus(item);
     saveLocalState();
     rerenderAll();
@@ -797,6 +871,7 @@
     }
     item.paymentDate = today;
     item.localEdited = true;
+    item.updatedAt = new Date().toISOString();
     item.status = computeStatus(item);
     saveLocalState();
     rerenderAll();
@@ -1031,8 +1106,8 @@
     document.getElementById('kpiUnpaidTotal').textContent = formatWon(totalUnpaid);
     document.getElementById('kpiUnpaidSub').textContent =
       unpaidItems.length > 0
-        ? `신규 미결제 ${unpaidItems.length}건 · 업체 ${p2pState.vendorSummaries.filter((v) => v.unpaid > 0).length}곳 (과거 리셋 완료)`
-        : '과거 미수금 리셋(0원) · 신규 주문부터 누적';
+        ? `2026-11 이후 미결제 ${unpaidItems.length}건 · 업체 ${p2pState.vendorSummaries.filter((v) => v.unpaid > 0).length}곳`
+        : '2026-11 이후 미결제 0건 · 이전 과거건 리셋';
 
     document.getElementById('kpiOrderingCount').textContent = `${orderingItems.length}건`;
     document.getElementById('kpiOrderingSub').textContent = `합계 ${formatWon(
@@ -1089,7 +1164,7 @@
 
     const dashBody = document.getElementById('dashOrderingBody');
     const recentOrdering = [...orderingItems]
-      .sort((a, b) => (b.orderDate || '').localeCompare(a.orderDate || ''))
+      .sort(compareItemsByLatestModified)
       .slice(0, 12);
 
     if (recentOrdering.length === 0) {
@@ -1168,7 +1243,7 @@
       return true;
     });
 
-    rows.sort((a, b) => (b.orderDate || '').localeCompare(a.orderDate || ''));
+    rows.sort(compareItemsByLatestModified);
     const sum =
       p2pState.orderFilter === 'ordering'
         ? rows.reduce((s, x) => s + x.totalPrice, 0)
@@ -1289,7 +1364,7 @@
       listPanel.style.display = 'block';
       freqPanel.style.display = 'none';
 
-      const sorted = [...filtered].sort((a, b) => (b.orderDate || '').localeCompare(a.orderDate || ''));
+      const sorted = [...filtered].sort(compareItemsByLatestModified);
       const tbody = document.getElementById('purchasesTableBody');
       if (sorted.length === 0) {
         tbody.innerHTML = '<tr><td colspan="11" class="empty-state">조건에 맞는 구매 내역이 없습니다.</td></tr>';
@@ -1665,9 +1740,12 @@
           if (!existing) {
             p2pState.items.push(item);
           } else if (!existing.localEdited && !isLocalItem(existing)) {
+            existing.sheetRowIndex = item.sheetRowIndex;
             existing.deliveryDate = item.deliveryDate;
             existing.paymentDate = item.paymentDate;
             existing.note = item.note;
+            existing.isLegacyUnpaidReset = item.isLegacyUnpaidReset;
+            existing.paidAmount = item.paidAmount;
             existing.status = computeStatus(existing);
           }
         }
@@ -2376,6 +2454,7 @@
       deliveryDate: '',
       paymentDate: '',
       note: document.getElementById('ordNote').value.trim(),
+      updatedAt: new Date().toISOString(),
       status: 'ordering',
     });
 
@@ -2414,6 +2493,7 @@
     item.paymentHistory.push({ date, amount: applied, memo });
     item.paidAmount = Math.min(item.totalPrice, getPaidAmount(item) + applied);
     item.localEdited = true;
+    item.updatedAt = new Date().toISOString();
 
     const newRemaining = getRemainingUnpaid(item);
     if (newRemaining <= 0) {
@@ -2632,28 +2712,28 @@
 
   initAllAutocompletes();
 
-  // Boot: load v3 local state first; migrate from v2/v1 & refresh consolidated sheet stocks (incl. DMEM)
-  const savedV3 = loadLocalState(STORAGE_KEY);
-  if (savedV3 && Array.isArray(savedV3.items) && savedV3.items.length > 0) {
-    p2pState.items = savedV3.items.map(normalizeItem);
-    p2pState.contacts = savedV3.contacts || [];
-    p2pState.stocks = Array.isArray(savedV3.stocks) ? savedV3.stocks : [];
+  // Boot: load v4 local state first; migrate from v3/v2/v1 with 2026-11+ unpaid tracking & latest-date sort
+  const savedV4 = loadLocalState(STORAGE_KEY);
+  if (savedV4 && Array.isArray(savedV4.items) && savedV4.items.length > 0) {
+    p2pState.items = savedV4.items.map(normalizeItem);
+    p2pState.contacts = savedV4.contacts || [];
+    p2pState.stocks = Array.isArray(savedV4.stocks) ? savedV4.stocks : [];
     rerenderAll();
-    document.getElementById('sheetSyncStatus').textContent = `Google 시트 연결됨 (읽기 동기화) · 마지막 저장 ${new Date(
-      savedV3.savedAt
+    document.getElementById('sheetSyncStatus').textContent = `Google 시트 연결됨 (26-11 이후 미수금 집계) · 마지막 저장 ${new Date(
+      savedV4.savedAt
     ).toLocaleTimeString('ko-KR')}`;
   } else {
-    const prev = loadLocalState(V2_STORAGE_KEY) || loadLocalState(LEGACY_STORAGE_KEY);
+    const prev =
+      loadLocalState(V3_STORAGE_KEY) || loadLocalState(V2_STORAGE_KEY) || loadLocalState(LEGACY_STORAGE_KEY);
     if (prev && Array.isArray(prev.items) && prev.items.length > 0) {
       p2pState.items = prev.items.map(normalizeItem);
       p2pState.contacts = prev.contacts || [];
       p2pState.stocks = Array.isArray(prev.stocks)
-        ? prev.stocks.filter((s) => s.source === 'local')
+        ? prev.stocks.filter((s) => s.source === 'local' || s.lastSheetEventSig)
         : [];
-      syncStocksFromItems(p2pState.items);
       saveLocalState();
       rerenderAll();
-      // v3 업그레이드 시 시트 연속행(웰진 DMEM 등) 포함 최신 스톡을 자동 동기화
+      // v4 업그레이드 시 시트 행 순서(sheetRowIndex)와 최신 결제·스톡 상태를 백그라운드 동기화
       syncFromGoogleSheets(false, true);
     } else {
       syncFromGoogleSheets(true);
