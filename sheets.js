@@ -3,12 +3,14 @@
   const SPREADSHEET_ID = cfg.SPREADSHEET_ID;
   const VENDOR_SHEETS = cfg.VENDOR_SHEETS || [];
   const CONTACTS_SHEET = cfg.CONTACTS_SHEET || '업체 전화번호';
-  const STORAGE_KEY = 'ldm_p2p_local_data_v2';
+  const STORAGE_KEY = 'ldm_p2p_local_data_v3';
+  const V2_STORAGE_KEY = 'ldm_p2p_local_data_v2';
   const LEGACY_STORAGE_KEY = 'ldm_p2p_local_data_v1';
   const ORDERING_CUTOFF_DATE = '2026-11-01'; // 2026-11-01 이전 시트 미입고 기록은 과거기록 처리
   const INACTIVE_CUTOFF_YEAR = new Date().getFullYear() - 2; // 최근 2년 이내 거래 없는 업체는 주카테고리 제외
   const PROMOTE_MIN_COUNT = 3; // 기타업체에서 3회 이상 반복 구매 시 별도 주카테고리로 승격
-  const STOCK_NOTE_REGEX = /(stock|스톡|선결제|잔여)/i;
+  const STOCK_NOTE_REGEX = /(stock|스톡|스탁|스틱\s*\d+|선결제|잔여|(?:\d+\s*(?:개|박스|box|pack|팩|ea|병|통|kit|set|bottle)?\s*남음)|남은\s*\d+)/i;
+  const STOCK_MONEY_ONLY_REGEX = /(남은\s*금액|차액\s*남음|선수금[\s\d,]*원\s*남음)/i;
 
   const p2pState = {
     items: [],
@@ -22,6 +24,14 @@
     purchaseView: 'list',
     activePartialPayId: null,
     activeDeductStockId: null,
+    catalog: {
+      products: [],
+      brands: [],
+      catalogs: [],
+      sizes: [],
+      vendors: [],
+      purchasers: [],
+    },
   };
 
   let cbCounter = 0;
@@ -260,14 +270,22 @@
     );
   }
 
+  function isStockNote(note) {
+    const str = String(note || '').trim();
+    if (!str) return false;
+    if (STOCK_MONEY_ONLY_REGEX.test(str)) return false;
+    return STOCK_NOTE_REGEX.test(str);
+  }
+
   function parseVendorSheet(sheetName, table) {
     const rows = (table && table.rows) || [];
     const items = [];
+    const stockEvents = [];
+    let lastValid = null;
+
     for (let i = 0; i < rows.length; i++) {
       const r = rows[i];
-      const item = cellText(r, 1);
-      if (!item || isSummaryOrMemoRow(item)) continue;
-
+      const rawItem = cellText(r, 1);
       const brand = cellText(r, 2);
       const catalog = cellText(r, 3);
       const sizeUnit = cellText(r, 4);
@@ -285,16 +303,50 @@
       const paymentDate = formatDateStr(cellVal(r, 14), cellText(r, 14));
       const note = cellText(r, 15);
 
+      const isBlankOrSummary = !rawItem || isSummaryOrMemoRow(rawItem);
+
+      if (isBlankOrSummary) {
+        // 웰진 DMEM처럼 품목 칸이 비어 있는 연속 스톡/잔여 기록 행(예: 100 bottle 250624선결제, 40남음)도 직전 품목으로 승계하여 추출
+        if (isStockNote(note) && lastValid) {
+          stockEvents.push({
+            rowIdx: i,
+            sheetName,
+            vendor: sheetName,
+            item: lastValid.item,
+            brand: lastValid.brand,
+            catalog: lastValid.catalog,
+            sizeUnit: lastValid.sizeUnit,
+            qty: parseNumber(cellVal(r, 5)) || 0,
+            totalPrice,
+            orderDate,
+            deliveryDate,
+            paymentDate,
+            purchaser,
+            recipient,
+            note,
+          });
+        }
+        continue;
+      }
+
       if (!orderDate && !totalPrice && !purchaser) continue;
 
+      lastValid = {
+        item: rawItem,
+        brand,
+        catalog,
+        sizeUnit,
+        vendor,
+      };
+
       const obj = normalizeItem({
-        id: `${sheetName}-${i}-${orderDate}-${item.slice(0, 12)}`,
+        id: `${sheetName}-${i}-${orderDate}-${rawItem.slice(0, 12)}`,
         source: 'sheet',
         isLegacyUnpaidReset: true,
         originSheet: sheetName,
         category: sheetName,
         vendor,
-        item,
+        item: rawItem,
         brand,
         catalog,
         sizeUnit,
@@ -312,8 +364,28 @@
         note,
       });
       items.push(obj);
+
+      if (isStockNote(note)) {
+        stockEvents.push({
+          rowIdx: i,
+          sheetName,
+          vendor: sheetName,
+          item: rawItem,
+          brand,
+          catalog,
+          sizeUnit,
+          qty,
+          totalPrice,
+          orderDate,
+          deliveryDate,
+          paymentDate,
+          purchaser,
+          recipient,
+          note,
+        });
+      }
     }
-    return items;
+    return { items, stockEvents };
   }
 
   function parseContactsSheet(table) {
@@ -336,101 +408,226 @@
     return contacts;
   }
 
+  function extractInlineDate(note) {
+    const m8 = String(note || '').match(/\b(20\d{2})(\d{2})(\d{2})\b/);
+    if (m8) return `${m8[1]}-${m8[2]}-${m8[3]}`;
+    const m6 = String(note || '').match(/\b(2[0-9])(0[1-9]|1[0-2])([0-3]\d)\b/);
+    if (m6) return `20${m6[1]}-${m6[2]}-${m6[3]}`;
+    return '';
+  }
+
+  function extractInlineAmount(note) {
+    const mMan = String(note || '').match(/(\d+(?:\.\d+)?)\s*만\s*원/);
+    if (mMan) return Math.round(parseFloat(mMan[1]) * 10000);
+    const mWon = String(note || '').match(/(\d{1,3}(?:,\d{3})+)\s*원/);
+    if (mWon) return parseNumber(mWon[1]);
+    return 0;
+  }
+
   /**
-   * 시트 비고란(note)에서 stock / 선결제 / 잔여 항목 자동 추출 및 수량 파싱
+   * 시트별·품목별 선결제 스톡 이력을 시간순(행 순서)으로 통합해 최신 잔여 수량 산출
+   * 예: 웰진 DMEM (100 bottle 250624선결제 -> 80남음 -> 60남음 -> 40남음(여유분많음)) => 40 / 100 bottle
+   * 예: 엔지노믹스 DH5α (스탁 (20+20) -> 30개 남음 -> 20개 남음 -> 스틱10개남음) => 10 / 40 개
    */
-  function parseStockQuantities(item) {
-    const note = String(item.note || '');
-    const baseQty = Math.max(1, Math.round(parseNumber(item.qty) || 1));
-    let totalQty = baseQty;
-    let remainingQty = baseQty;
-    let unit = '개';
+  function buildConsolidatedSheetStocks(stockEvents) {
+    const groups = new Map();
+    for (const ev of stockEvents) {
+      const key = `${ev.sheetName}|${ev.item.trim().toLowerCase()}|${(ev.catalog || '').trim().toLowerCase()}`;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(ev);
+    }
 
-    const unitMatch = note.match(/\d+\s*(박스|box|pack|팩|ea|병|통|kit|set|개|건|vial|tube)/i);
-    if (unitMatch) unit = unitMatch[1];
+    const result = [];
+    for (const [key, events] of groups.entries()) {
+      const first = events[0];
+      let totalQty = Math.max(1, first.qty || 1);
+      let remainingQty = totalQty;
+      let unit = '개';
+      let prepaidAmount = 0;
+      let prepaidDate = first.paymentDate || first.orderDate || '';
+      let lastNote = first.note || '';
+      let lastSig = '';
+      const history = [];
 
-    // 1. "10박스 중 4박스 잔여" / "10개 중 6개 수령"
-    const ofMatch = note.match(
-      /(\d+)\s*(?:개|박스|box|pack|팩|ea|병|통|kit|set|건)?\s*중\s*(\d+)\s*(?:개|박스|box|pack|팩|ea|병|통|kit|set|건)?\s*(잔여|남음|남은|수령|사용|입고)/i
-    );
-    if (ofMatch) {
-      totalQty = Math.max(1, parseInt(ofMatch[1], 10));
-      const second = parseInt(ofMatch[2], 10);
-      if (/수령|사용|입고/.test(ofMatch[3])) {
-        remainingQty = Math.max(0, totalQty - second);
-      } else {
-        remainingQty = Math.max(0, second);
-      }
-    } else {
-      // 2. "잔여 4" / "남은 3" / "4개 잔여" / "4박스 남음"
-      const remAfter = note.match(/(?:잔여|남음|남은|remain(?:ing)?)\s*[:=]?\s*(\d+)/i);
-      const remBefore = note.match(/(\d+)\s*(?:개|박스|box|pack|팩|ea|병|통|kit|set|건)?\s*(?:잔여|남음|남은)/i);
-      const fracMatch = note.match(/(\d+)\s*\/\s*(\d+)/);
-      const takenMatch = note.match(/(\d+)\s*(?:개|박스|box|pack|팩|ea|병|통|kit|set|건)?\s*(?:수령|사용|출고)/i);
-      const stockNumMatch = note.match(/(?:stock|스톡|선결제)\s*[:=]?\s*(\d+)/i);
+      for (const ev of events) {
+        const note = String(ev.note || '').trim();
+        const prevRem = remainingQty;
+        const evDate = ev.deliveryDate || ev.orderDate || ev.paymentDate || extractInlineDate(note);
+        lastSig = `r${ev.rowIdx}|${note}`;
+        lastNote = note;
 
-      if (stockNumMatch) {
-        totalQty = Math.max(1, parseInt(stockNumMatch[1], 10));
-        remainingQty = totalQty;
-      }
+        const unitM = note.match(/\d+\s*(bottle|병|박스|box|pack|팩|ea|통|kit|set|개|vial|tube)/i);
+        if (unitM) unit = unitM[1];
 
-      if (remAfter) {
-        remainingQty = parseInt(remAfter[1], 10);
-      } else if (remBefore) {
-        remainingQty = parseInt(remBefore[1], 10);
-      } else if (fracMatch) {
-        const a = parseInt(fracMatch[1], 10);
-        const b = parseInt(fracMatch[2], 10);
-        if (b >= a && b > 0) {
-          totalQty = b;
-          remainingQty = /수령|사용|출고/.test(note) ? Math.max(0, b - a) : a;
+        const inlineAmt = extractInlineAmount(note);
+
+        // 1) 신규 스톡 선결제/충전 패턴 감지
+        const plusStockM = note.match(/(?:stock|스톡|스탁)\s*\(\s*(\d+)\s*\+\s*(\d+)\s*\)/i);
+        const prepaidBottleM = note.match(/(\d+)\s*(bottle|병|박스|box|pack|팩|ea|개|kit|set)?\s*(?:\d{6,8}\s*)?선결제/i);
+        const prepaidAfterM = note.match(/선결제\s*[:=]?\s*(\d+)\s*(bottle|병|박스|box|pack|팩|ea|개|kit|set)?/i);
+        const orderAndRemM = note.match(/(\d+)\s*(?:개|박스|bottle|병)?\s*주문\s*[/,]?\s*잔여\s*[:=]?\s*(\d+)/i);
+
+        let matchedNewCycle = false;
+
+        if (plusStockM) {
+          totalQty = parseInt(plusStockM[1], 10) + parseInt(plusStockM[2], 10);
+          remainingQty = totalQty;
+          prepaidDate = extractInlineDate(note) || ev.paymentDate || ev.orderDate || prepaidDate;
+          if (ev.totalPrice > 0) prepaidAmount = ev.totalPrice;
+          else if (inlineAmt > 0) prepaidAmount = inlineAmt;
+          history.length = 0;
+          matchedNewCycle = true;
+        } else if (prepaidBottleM && !/예정/.test(note)) {
+          totalQty = Math.max(1, parseInt(prepaidBottleM[1], 10));
+          remainingQty = totalQty;
+          if (prepaidBottleM[2]) unit = prepaidBottleM[2];
+          prepaidDate = extractInlineDate(note) || ev.paymentDate || ev.orderDate || prepaidDate;
+          if (inlineAmt > 0) prepaidAmount = inlineAmt;
+          else if (ev.totalPrice > 0) prepaidAmount = ev.totalPrice;
+          history.length = 0;
+          matchedNewCycle = true;
+        } else if (prepaidAfterM && !/예정/.test(note)) {
+          totalQty = Math.max(1, parseInt(prepaidAfterM[1], 10));
+          remainingQty = totalQty;
+          if (prepaidAfterM[2]) unit = prepaidAfterM[2];
+          prepaidDate = extractInlineDate(note) || ev.paymentDate || ev.orderDate || prepaidDate;
+          if (inlineAmt > 0) prepaidAmount = inlineAmt;
+          else if (ev.totalPrice > 0) prepaidAmount = ev.totalPrice;
+          history.length = 0;
+          matchedNewCycle = true;
         }
-      } else if (takenMatch) {
-        const taken = parseInt(takenMatch[1], 10);
-        if (taken <= totalQty) remainingQty = Math.max(0, totalQty - taken);
+
+        // 2) 잔여 수량 업데이트 패턴 감지
+        if (orderAndRemM) {
+          const ordered = parseInt(orderAndRemM[1], 10);
+          const rem = parseInt(orderAndRemM[2], 10);
+          if (ordered + rem > totalQty) totalQty = ordered + rem;
+          remainingQty = rem;
+          if (inlineAmt > 0) prepaidAmount = inlineAmt;
+          if (!prepaidDate && evDate) prepaidDate = evDate;
+          history.push({
+            date: evDate || '-',
+            qty: ordered,
+            recipient: ev.recipient || ev.purchaser || '',
+            memo: note,
+          });
+        } else if (!matchedNewCycle) {
+          const ofM = note.match(
+            /(\d+)\s*(?:개|박스|box|pack|팩|ea|병|통|kit|set|bottle)?\s*중\s*(\d+)\s*(?:개|박스|box|pack|팩|ea|병|통|kit|set|bottle)?\s*(잔여|남음|남은|수령|사용)/i
+          );
+          const remAfterM = note.match(/(?:잔여|남음|남은|remain(?:ing)?)\s*[:=]?\s*(\d+)/i);
+          const remBeforeM = note.match(/(\d+)\s*(?:개|박스|box|pack|팩|ea|병|통|kit|set|bottle)?\s*(?:잔여|남음|남은)/i);
+          const fracM = note.match(/(\d+)\s*\/\s*(\d+)/);
+
+          let parsedRem = null;
+          if (ofM) {
+            totalQty = Math.max(1, parseInt(ofM[1], 10));
+            const second = parseInt(ofM[2], 10);
+            parsedRem = /수령|사용/.test(ofM[3]) ? Math.max(0, totalQty - second) : second;
+          } else if (remAfterM) {
+            parsedRem = parseInt(remAfterM[1], 10);
+          } else if (remBeforeM) {
+            parsedRem = parseInt(remBeforeM[1], 10);
+          } else if (fracM) {
+            const a = parseInt(fracM[1], 10);
+            const b = parseInt(fracM[2], 10);
+            if (b >= a && b > 0) {
+              totalQty = b;
+              parsedRem = /수령|사용|출고/.test(note) ? Math.max(0, b - a) : a;
+            }
+          }
+
+          if (/(소진|전량\s*수령|모두\s*수령|수령\s*완료|잔여\s*0|(?<!\d)0\s*(?:개|박스|bottle|병)?\s*남음)/i.test(note)) {
+            parsedRem = 0;
+          }
+
+          if (parsedRem !== null) {
+            remainingQty = Math.max(0, parsedRem);
+            if (remainingQty > totalQty) totalQty = remainingQty;
+            const delta = prevRem > remainingQty ? prevRem - remainingQty : ev.qty || 0;
+            if (evDate || delta > 0) {
+              history.push({
+                date: evDate || '-',
+                qty: delta || ev.qty || 0,
+                recipient: ev.recipient || ev.purchaser || '',
+                memo: note,
+              });
+            }
+          }
+        }
       }
-    }
 
-    if (/(소진|전량\s*수령|모두\s*수령|수령\s*완료|잔여\s*0|0\s*(?:개|박스)?\s*남음)/i.test(note)) {
-      remainingQty = 0;
+      const lastEv = events[events.length - 1];
+      result.push({
+        id: `stock-sheet-${key}`,
+        source: 'sheet',
+        lastSheetEventSig: lastSig,
+        vendor: lastEv.vendor || first.sheetName,
+        item: lastEv.item,
+        brand: lastEv.brand || first.brand || '',
+        catalog: lastEv.catalog || first.catalog || '',
+        sizeUnit: lastEv.sizeUnit || first.sizeUnit || '',
+        totalQty: Math.max(1, totalQty),
+        remainingQty: Math.max(0, remainingQty),
+        unit,
+        prepaidAmount,
+        prepaidDate: prepaidDate || lastEv.deliveryDate || lastEv.orderDate || '',
+        purchaser: lastEv.purchaser || lastEv.recipient || '',
+        note: lastNote,
+        history: history.slice(-10),
+        deleted: false,
+        localEdited: false,
+      });
     }
+    return result;
+  }
 
-    if (remainingQty > totalQty) totalQty = remainingQty;
-    return { totalQty, remainingQty, unit };
+  function mergeSheetStocks(consolidated) {
+    // 기존 v2 개별 행 단위 sheet 스톡은 제거하고, 통합 스톡 ID 기준으로 병합
+    const localOnly = p2pState.stocks.filter((s) => s.source === 'local');
+    const existingConsolidated = new Map(
+      p2pState.stocks.filter((s) => s.source === 'sheet' && s.lastSheetEventSig).map((s) => [s.id, s])
+    );
+
+    const mergedSheet = consolidated.map((fresh) => {
+      const prev = existingConsolidated.get(fresh.id);
+      if (!prev) return fresh;
+      if (prev.deleted) return prev;
+      // 사용자가 로컬에서 수령 차감했고 시트 자체에 새 행이 추가되지 않았으면 로컬 잔여 수량 보존
+      if (prev.localEdited && prev.lastSheetEventSig === fresh.lastSheetEventSig) {
+        return prev;
+      }
+      return fresh;
+    });
+
+    p2pState.stocks = [...localOnly, ...mergedSheet];
   }
 
   function syncStocksFromItems(items) {
-    const existingById = new Map(p2pState.stocks.map((s) => [s.id, s]));
-    for (const x of items) {
+    const events = [];
+    for (let i = 0; i < items.length; i++) {
+      const x = items[i];
       if (isLocalItem(x)) continue;
-      if (!STOCK_NOTE_REGEX.test(x.note || '')) continue;
-
-      const stockId = `stock-sheet-${x.id}`;
-      if (existingById.has(stockId)) continue; // 사용자가 차감/삭제한 로컬 상태 보존
-
-      const parsed = parseStockQuantities(x);
-      const stockEntry = {
-        id: stockId,
-        source: 'sheet',
-        sourceItemId: x.id,
+      if (!isStockNote(x.note)) continue;
+      events.push({
+        rowIdx: i,
+        sheetName: x.originSheet || x.category || x.vendor || '기타업체',
         vendor: x.category || x.vendor || '기타업체',
         item: x.item,
         brand: x.brand || '',
         catalog: x.catalog || '',
         sizeUnit: x.sizeUnit || '',
-        totalQty: parsed.totalQty,
-        remainingQty: parsed.remainingQty,
-        unit: parsed.unit,
-        prepaidAmount: x.totalPrice || 0,
-        prepaidDate: x.paymentDate || x.orderDate || '',
+        qty: x.qty || 1,
+        totalPrice: x.totalPrice || 0,
+        orderDate: x.orderDate || '',
+        deliveryDate: x.deliveryDate || '',
+        paymentDate: x.paymentDate || '',
         purchaser: x.purchaser || '',
+        recipient: x.recipient || '',
         note: x.note || '',
-        history: [],
-        deleted: false,
-      };
-      p2pState.stocks.push(stockEntry);
-      existingById.set(stockId, stockEntry);
+      });
     }
+    mergeSheetStocks(buildConsolidatedSheetStocks(events));
   }
 
   function getVisibleStocks() {
@@ -1235,8 +1432,98 @@
     });
   }
 
+  /**
+   * 반복 주문 자동완성용 히스토리 카탈로그 생성 (구매 빈도 + 최근 주문일 기준 정렬)
+   */
+  function buildAutocompleteCatalog() {
+    const productMap = new Map();
+    const brandCounts = new Map();
+    const sizeCounts = new Map();
+    const vendorCounts = new Map();
+    const purchaserCounts = new Map();
+
+    // 기본 주문자 후보에 송규예 포함
+    purchaserCounts.set('송규예', 0);
+
+    for (const x of p2pState.items) {
+      const item = (x.item || '').trim();
+      const brand = (x.brand || '').trim();
+      const catalog = (x.catalog || '').trim();
+      const sizeUnit = (x.sizeUnit || '').trim();
+      const vendor = (x.category || x.vendor || '').trim();
+      const purchaser = (x.purchaser || '').trim();
+      const recipient = (x.recipient || '').trim();
+      const orderDate = x.orderDate || '';
+
+      if (vendor) vendorCounts.set(vendor, (vendorCounts.get(vendor) || 0) + 1);
+      if (brand) brandCounts.set(brand, (brandCounts.get(brand) || 0) + 1);
+      if (sizeUnit) sizeCounts.set(sizeUnit, (sizeCounts.get(sizeUnit) || 0) + 1);
+      if (purchaser) purchaserCounts.set(purchaser, (purchaserCounts.get(purchaser) || 0) + 1);
+      if (recipient) purchaserCounts.set(recipient, (purchaserCounts.get(recipient) || 0) + 0.5);
+
+      if (!item) continue;
+
+      const pKey = `${item.toLowerCase()}|${brand.toLowerCase()}|${catalog.toLowerCase()}|${vendor.toLowerCase()}`;
+      if (!productMap.has(pKey)) {
+        productMap.set(pKey, {
+          item,
+          brand,
+          catalog,
+          sizeUnit,
+          vendor,
+          priceNoVat: x.priceNoVat || 0,
+          totalPrice: x.totalPrice || 0,
+          count: 0,
+          lastOrderDate: '',
+        });
+      }
+      const p = productMap.get(pKey);
+      p.count += 1;
+      if (!p.sizeUnit && sizeUnit) p.sizeUnit = sizeUnit;
+      if (orderDate >= p.lastOrderDate) {
+        p.lastOrderDate = orderDate;
+        if (x.priceNoVat > 0) p.priceNoVat = x.priceNoVat;
+        else if (x.totalPrice > 0 && x.qty > 0 && !p.priceNoVat) {
+          p.priceNoVat = Math.round(x.totalPrice / 1.1 / x.qty);
+        }
+        if (sizeUnit) p.sizeUnit = sizeUnit;
+      }
+    }
+
+    const products = Array.from(productMap.values())
+      .map((p) => ({
+        ...p,
+        searchRaw: `${p.item} ${p.brand} ${p.catalog} ${p.sizeUnit} ${p.vendor}`.toLowerCase(),
+        searchCompact: `${p.item}${p.brand}${p.catalog}${p.sizeUnit}${p.vendor}`.toLowerCase().replace(/\s+/g, ''),
+      }))
+      .sort((a, b) => b.count - a.count || (b.lastOrderDate || '').localeCompare(a.lastOrderDate || ''));
+
+    const catalogs = products.filter((p) => p.catalog);
+
+    const brands = Array.from(brandCounts.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'ko'));
+
+    const sizes = Array.from(sizeCounts.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'ko'));
+
+    const vendors = Array.from(
+      new Set([...p2pState.activeCategories, ...Array.from(vendorCounts.keys())])
+    )
+      .map((name) => ({ name, count: vendorCounts.get(name) || 0 }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'ko'));
+
+    const purchasers = Array.from(purchaserCounts.entries())
+      .map(([name, score]) => ({ name, count: Math.round(score) }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'ko'));
+
+    p2pState.catalog = { products, catalogs, brands, sizes, vendors, purchasers };
+  }
+
   function rerenderAll() {
     rebuildCategoriesAndSummaries();
+    buildAutocompleteCatalog();
     populateVendorSelects();
     renderDashboard();
     renderOrders();
@@ -1341,7 +1628,7 @@
     showToast(`${filename} 파일을 내보냈습니다.`);
   }
 
-  async function syncFromGoogleSheets(forceOverwrite = false) {
+  async function syncFromGoogleSheets(forceOverwrite = false, silent = false) {
     const statusEl = document.getElementById('sheetSyncStatus');
     const syncBtn = document.getElementById('btnSyncSheets');
     statusEl.textContent = 'Google 스프레드시트 불러오는 중...';
@@ -1358,14 +1645,18 @@
       ]);
 
       const fetchedItems = [];
+      const fetchedStockEvents = [];
       for (const { name, table } of vendorTables) {
         if (!table) continue;
-        fetchedItems.push(...parseVendorSheet(name, table));
+        const parsed = parseVendorSheet(name, table);
+        fetchedItems.push(...parsed.items);
+        fetchedStockEvents.push(...parsed.stockEvents);
       }
       const fetchedContacts = contactsTable ? parseContactsSheet(contactsTable) : [];
 
       if (forceOverwrite || p2pState.items.length === 0) {
-        p2pState.items = fetchedItems;
+        const localOrders = forceOverwrite ? [] : p2pState.items.filter(isLocalItem);
+        p2pState.items = [...localOrders, ...fetchedItems];
         p2pState.contacts = fetchedContacts;
       } else {
         const existingMap = new Map(p2pState.items.map((x) => [x.id, x]));
@@ -1386,11 +1677,16 @@
         }
       }
 
-      syncStocksFromItems(p2pState.items);
+      if (fetchedStockEvents.length > 0) {
+        mergeSheetStocks(buildConsolidatedSheetStocks(fetchedStockEvents));
+      } else {
+        syncStocksFromItems(p2pState.items);
+      }
+
       saveLocalState();
       rerenderAll();
-      statusEl.textContent = `로컬 자동저장 활성화 · 과거 미수금 리셋 · 마지막 동기화 ${new Date().toLocaleTimeString('ko-KR')}`;
-      showToast('스프레드시트 데이터를 불러왔습니다.');
+      statusEl.textContent = `Google 시트 연결됨 (읽기 동기화) · 로컬 자동저장 · ${new Date().toLocaleTimeString('ko-KR')}`;
+      if (!silent) showToast('스프레드시트 데이터를 불러왔습니다.');
     } catch (err) {
       console.error(err);
       statusEl.textContent = '시트 불러오기 실패 (로컬 데이터 표시 중)';
@@ -1407,6 +1703,391 @@
     document.querySelectorAll('.tab-view').forEach((sec) => {
       sec.classList.toggle('active', sec.id === `tab-${tabName}`);
     });
+  }
+
+  // ==================== Smart Autocomplete Engine ====================
+  function highlightText(text, query) {
+    const raw = String(text || '');
+    const tokens = String(query || '')
+      .trim()
+      .split(/\s+/)
+      .filter((t) => t.length >= 1);
+    if (tokens.length === 0) return escapeHtml(raw);
+    const escapedTokens = tokens.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    const re = new RegExp(`(${escapedTokens.join('|')})`, 'gi');
+    return escapeHtml(raw).replace(re, '<span class="ac-mark">$1</span>');
+  }
+
+  function matchesTokens(query, rawText, compactText) {
+    const q = String(query || '').trim().toLowerCase();
+    if (!q) return true;
+    const tokens = q.split(/\s+/).filter(Boolean);
+    const raw = String(rawText || '').toLowerCase();
+    const compact = String(compactText || raw.replace(/\s+/g, ''));
+    return tokens.every((t) => raw.includes(t) || compact.includes(t));
+  }
+
+  function attachAutocomplete({ inputId, dropdownId, headerText, getSuggestions, renderItem, onSelect }) {
+    const input = document.getElementById(inputId);
+    const dropdown = document.getElementById(dropdownId);
+    if (!input || !dropdown) return;
+
+    let currentList = [];
+    let activeIdx = -1;
+
+    function close() {
+      dropdown.classList.remove('open');
+      dropdown.innerHTML = '';
+      currentList = [];
+      activeIdx = -1;
+    }
+
+    function highlightActive() {
+      dropdown.querySelectorAll('.ac-item').forEach((el, idx) => {
+        el.classList.toggle('active', idx === activeIdx);
+      });
+    }
+
+    function open() {
+      const q = input.value;
+      currentList = getSuggestions(q) || [];
+      activeIdx = -1;
+      if (currentList.length === 0) {
+        close();
+        return;
+      }
+
+      const header = headerText
+        ? `<div class="ac-header">${escapeHtml(typeof headerText === 'function' ? headerText(q, currentList.length) : headerText)}</div>`
+        : '';
+      dropdown.innerHTML =
+        header +
+        currentList
+          .map((item, idx) => `<div class="ac-item" data-ac-idx="${idx}">${renderItem(item, q)}</div>`)
+          .join('');
+      dropdown.classList.add('open');
+
+      dropdown.querySelectorAll('.ac-item').forEach((el) => {
+        el.addEventListener('mousedown', (e) => {
+          e.preventDefault();
+          const idx = Number(el.dataset.acIdx);
+          if (currentList[idx]) {
+            onSelect(currentList[idx]);
+            close();
+          }
+        });
+      });
+    }
+
+    input.addEventListener('focus', open);
+    input.addEventListener('input', open);
+    input.addEventListener('blur', () => setTimeout(close, 120));
+    input.addEventListener('keydown', (e) => {
+      if (!dropdown.classList.contains('open')) return;
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        activeIdx = (activeIdx + 1) % currentList.length;
+        highlightActive();
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        activeIdx = activeIdx <= 0 ? currentList.length - 1 : activeIdx - 1;
+        highlightActive();
+      } else if (e.key === 'Enter' && activeIdx >= 0 && currentList[activeIdx]) {
+        e.preventDefault();
+        onSelect(currentList[activeIdx]);
+        close();
+      } else if (e.key === 'Escape') {
+        close();
+      }
+    });
+  }
+
+  function applyProductToOrderForm(p) {
+    if (p.vendor) document.getElementById('ordVendor').value = p.vendor;
+    if (p.item) document.getElementById('ordItem').value = p.item;
+    if (p.brand) document.getElementById('ordBrand').value = p.brand;
+    if (p.catalog) document.getElementById('ordCatalog').value = p.catalog;
+    if (p.sizeUnit) document.getElementById('ordSize').value = p.sizeUnit;
+    if (p.priceNoVat > 0) document.getElementById('ordPrice').value = String(p.priceNoVat);
+    updateOrderTotalPreview();
+    renderQuickOrderChips();
+    showToast(`"${p.item}" 과거 주문 정보로 자동 입력되었습니다.`);
+  }
+
+  function applyProductToStockForm(p) {
+    if (p.vendor) document.getElementById('stkVendor').value = p.vendor;
+    if (p.item) document.getElementById('stkItem').value = p.item;
+    if (p.brand) document.getElementById('stkBrand').value = p.brand;
+    if (p.catalog) document.getElementById('stkCatalog').value = p.catalog;
+    if (p.sizeUnit) document.getElementById('stkSize').value = p.sizeUnit;
+    showToast(`"${p.item}" 과거 주문 정보로 자동 입력되었습니다.`);
+  }
+
+  function queryProducts(query, vendorHint, brandHint, onlyWithCatalog = false) {
+    const base = onlyWithCatalog ? p2pState.catalog.catalogs : p2pState.catalog.products;
+    const vHint = String(vendorHint || '').trim().toLowerCase();
+    const bHint = String(brandHint || '').trim().toLowerCase();
+
+    const matched = base.filter((p) => {
+      if (onlyWithCatalog) {
+        return matchesTokens(query, `${p.catalog} ${p.item} ${p.brand}`, `${p.catalog}${p.item}${p.brand}`.replace(/\s+/g, ''));
+      }
+      return matchesTokens(query, p.searchRaw, p.searchCompact);
+    });
+
+    matched.sort((a, b) => {
+      const aVendorBoost = vHint && a.vendor.toLowerCase().includes(vHint) ? 1 : 0;
+      const bVendorBoost = vHint && b.vendor.toLowerCase().includes(vHint) ? 1 : 0;
+      if (aVendorBoost !== bVendorBoost) return bVendorBoost - aVendorBoost;
+      const aBrandBoost = bHint && a.brand.toLowerCase().includes(bHint) ? 1 : 0;
+      const bBrandBoost = bHint && b.brand.toLowerCase().includes(bHint) ? 1 : 0;
+      if (aBrandBoost !== bBrandBoost) return bBrandBoost - aBrandBoost;
+      return b.count - a.count || (b.lastOrderDate || '').localeCompare(a.lastOrderDate || '');
+    });
+
+    return matched.slice(0, 12);
+  }
+
+  function renderProductSuggestionHtml(p, q, leadCatalog = false) {
+    const mainTitle = leadCatalog
+      ? `${highlightText(p.catalog, q)} <span style="font-weight:500; color:var(--text-muted);">· ${highlightText(p.item, q)}</span>`
+      : highlightText(p.item, q);
+    const metaParts = [
+      p.vendor ? `<strong>${escapeHtml(p.vendor)}</strong>` : '',
+      p.brand ? `브랜드: ${highlightText(p.brand, q)}` : '',
+      !leadCatalog && p.catalog ? `Cat#: ${highlightText(p.catalog, q)}` : '',
+      p.sizeUnit ? `규격: ${escapeHtml(p.sizeUnit)}` : '',
+      p.priceNoVat > 0 ? `단가 ${formatWon(p.priceNoVat)}` : '',
+    ].filter(Boolean);
+
+    return `
+      <div class="ac-item-main">
+        <span>${mainTitle}</span>
+        <span class="ac-badge">${p.count}회 주문</span>
+      </div>
+      <div class="ac-item-sub">${metaParts.join(' · ')}</div>
+    `;
+  }
+
+  function renderQuickOrderChips() {
+    const wrap = document.getElementById('ordQuickChipsWrap');
+    const container = document.getElementById('ordQuickChips');
+    if (!wrap || !container) return;
+
+    const vendorVal = (document.getElementById('ordVendor').value || '').trim().toLowerCase();
+    const top = queryProducts('', vendorVal, '', false).slice(0, 6);
+    if (top.length === 0) {
+      wrap.style.display = 'none';
+      return;
+    }
+
+    wrap.style.display = 'block';
+    container.innerHTML = top
+      .map(
+        (p, idx) =>
+          `<button class="quick-chip" data-chip-idx="${idx}" type="button" title="${escapeHtml(
+            `${p.vendor} / ${p.brand || '-'} / ${p.catalog || '-'}`
+          )}">${escapeHtml(p.item.length > 22 ? p.item.slice(0, 22) + '…' : p.item)} (${p.count})</button>`
+      )
+      .join('');
+
+    container.querySelectorAll('.quick-chip').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const picked = top[Number(btn.dataset.chipIdx)];
+        if (picked) applyProductToOrderForm(picked);
+      });
+    });
+  }
+
+  function initAllAutocompletes() {
+    // 1. 신규 주문 등록 모달
+    attachAutocomplete({
+      inputId: 'ordVendor',
+      dropdownId: 'ac-ordVendor',
+      headerText: '거래 업체 추천 (클릭 선택)',
+      getSuggestions: (q) =>
+        p2pState.catalog.vendors
+          .filter((v) => matchesTokens(q, v.name))
+          .slice(0, 10),
+      renderItem: (v, q) => `
+        <div class="ac-item-main">
+          <span>${highlightText(v.name, q)}</span>
+          ${v.count > 0 ? `<span class="ac-badge">${v.count}건</span>` : ''}
+        </div>`,
+      onSelect: (v) => {
+        document.getElementById('ordVendor').value = v.name;
+        renderQuickOrderChips();
+      },
+    });
+
+    attachAutocomplete({
+      inputId: 'ordItem',
+      dropdownId: 'ac-ordItem',
+      headerText: (q) => (q.trim() ? '일치하는 과거 주문 품목 (선택 시 전체 자동 완성)' : '자주 주문한 품목 추천 (선택 시 전체 자동 완성)'),
+      getSuggestions: (q) =>
+        queryProducts(q, document.getElementById('ordVendor').value, document.getElementById('ordBrand').value, false),
+      renderItem: (p, q) => renderProductSuggestionHtml(p, q, false),
+      onSelect: applyProductToOrderForm,
+    });
+
+    attachAutocomplete({
+      inputId: 'ordBrand',
+      dropdownId: 'ac-ordBrand',
+      headerText: '과거 주문 브랜드 추천',
+      getSuggestions: (q) =>
+        p2pState.catalog.brands
+          .filter((b) => matchesTokens(q, b.name))
+          .slice(0, 10),
+      renderItem: (b, q) => `
+        <div class="ac-item-main">
+          <span>${highlightText(b.name, q)}</span>
+          <span class="ac-badge">${b.count}회</span>
+        </div>`,
+      onSelect: (b) => {
+        document.getElementById('ordBrand').value = b.name;
+      },
+    });
+
+    attachAutocomplete({
+      inputId: 'ordCatalog',
+      dropdownId: 'ac-ordCatalog',
+      headerText: 'Cat# (Catalogue No.) 추천 — 선택 시 품목·브랜드·단가 자동 완성',
+      getSuggestions: (q) =>
+        queryProducts(q, document.getElementById('ordVendor').value, document.getElementById('ordBrand').value, true),
+      renderItem: (p, q) => renderProductSuggestionHtml(p, q, true),
+      onSelect: applyProductToOrderForm,
+    });
+
+    attachAutocomplete({
+      inputId: 'ordSize',
+      dropdownId: 'ac-ordSize',
+      headerText: '규격 추천',
+      getSuggestions: (q) =>
+        p2pState.catalog.sizes
+          .filter((s) => matchesTokens(q, s.name))
+          .slice(0, 10),
+      renderItem: (s, q) => `
+        <div class="ac-item-main">
+          <span>${highlightText(s.name, q)}</span>
+          <span class="ac-badge">${s.count}회</span>
+        </div>`,
+      onSelect: (s) => {
+        document.getElementById('ordSize').value = s.name;
+      },
+    });
+
+    attachAutocomplete({
+      inputId: 'ordPurchaser',
+      dropdownId: 'ac-ordPurchaser',
+      headerText: '주문자 추천',
+      getSuggestions: (q) =>
+        p2pState.catalog.purchasers
+          .filter((u) => matchesTokens(q, u.name))
+          .slice(0, 10),
+      renderItem: (u, q) => `
+        <div class="ac-item-main">
+          <span>${highlightText(u.name, q)}</span>
+          ${u.count > 0 ? `<span class="ac-badge">${u.count}건</span>` : ''}
+        </div>`,
+      onSelect: (u) => {
+        document.getElementById('ordPurchaser').value = u.name;
+      },
+    });
+
+    // 2. 선결제 스톡 등록 모달
+    attachAutocomplete({
+      inputId: 'stkVendor',
+      dropdownId: 'ac-stkVendor',
+      headerText: '거래 업체 추천',
+      getSuggestions: (q) =>
+        p2pState.catalog.vendors
+          .filter((v) => matchesTokens(q, v.name))
+          .slice(0, 10),
+      renderItem: (v, q) => `
+        <div class="ac-item-main">
+          <span>${highlightText(v.name, q)}</span>
+          ${v.count > 0 ? `<span class="ac-badge">${v.count}건</span>` : ''}
+        </div>`,
+      onSelect: (v) => {
+        document.getElementById('stkVendor').value = v.name;
+      },
+    });
+
+    attachAutocomplete({
+      inputId: 'stkItem',
+      dropdownId: 'ac-stkItem',
+      headerText: '과거 주문 품목 추천 (선택 시 브랜드·Cat#·규격 자동 완성)',
+      getSuggestions: (q) =>
+        queryProducts(q, document.getElementById('stkVendor').value, document.getElementById('stkBrand').value, false),
+      renderItem: (p, q) => renderProductSuggestionHtml(p, q, false),
+      onSelect: applyProductToStockForm,
+    });
+
+    attachAutocomplete({
+      inputId: 'stkBrand',
+      dropdownId: 'ac-stkBrand',
+      headerText: '과거 주문 브랜드 추천',
+      getSuggestions: (q) =>
+        p2pState.catalog.brands
+          .filter((b) => matchesTokens(q, b.name))
+          .slice(0, 10),
+      renderItem: (b, q) => `
+        <div class="ac-item-main">
+          <span>${highlightText(b.name, q)}</span>
+          <span class="ac-badge">${b.count}회</span>
+        </div>`,
+      onSelect: (b) => {
+        document.getElementById('stkBrand').value = b.name;
+      },
+    });
+
+    attachAutocomplete({
+      inputId: 'stkCatalog',
+      dropdownId: 'ac-stkCatalog',
+      headerText: 'Cat# 추천 (선택 시 품목·브랜드·규격 자동 완성)',
+      getSuggestions: (q) =>
+        queryProducts(q, document.getElementById('stkVendor').value, document.getElementById('stkBrand').value, true),
+      renderItem: (p, q) => renderProductSuggestionHtml(p, q, true),
+      onSelect: applyProductToStockForm,
+    });
+
+    attachAutocomplete({
+      inputId: 'stkSize',
+      dropdownId: 'ac-stkSize',
+      headerText: '규격 추천',
+      getSuggestions: (q) =>
+        p2pState.catalog.sizes
+          .filter((s) => matchesTokens(q, s.name))
+          .slice(0, 10),
+      renderItem: (s, q) => `
+        <div class="ac-item-main">
+          <span>${highlightText(s.name, q)}</span>
+          <span class="ac-badge">${s.count}회</span>
+        </div>`,
+      onSelect: (s) => {
+        document.getElementById('stkSize').value = s.name;
+      },
+    });
+
+    // 3. 스톡 수령인 추천
+    attachAutocomplete({
+      inputId: 'deductRecipient',
+      dropdownId: 'ac-deductRecipient',
+      headerText: '수령인 추천',
+      getSuggestions: (q) =>
+        p2pState.catalog.purchasers
+          .filter((u) => matchesTokens(q, u.name))
+          .slice(0, 10),
+      renderItem: (u, q) => `
+        <div class="ac-item-main">
+          <span>${highlightText(u.name, q)}</span>
+        </div>`,
+      onSelect: (u) => {
+        document.getElementById('deductRecipient').value = u.name;
+      },
+    });
+
+    document.getElementById('ordVendor').addEventListener('input', renderQuickOrderChips);
   }
 
   // Modals: New Order, Partial Payment, Prepaid Stock, Stock Deduction, Add Contact
@@ -1435,6 +2116,7 @@
     document.getElementById('ordPrice').value = '0';
     document.getElementById('ordNote').value = '';
     updateOrderTotalPreview();
+    renderQuickOrderChips();
     orderModal.classList.add('open');
   });
 
@@ -1604,6 +2286,7 @@
       note: document.getElementById('stkNote').value.trim() || `선결제 stock ${totalQty}`,
       history: [],
       deleted: false,
+      localEdited: true,
     });
 
     saveLocalState();
@@ -1642,6 +2325,7 @@
     stock.remainingQty = Math.max(0, stock.remainingQty - qty);
     stock.history = Array.isArray(stock.history) ? stock.history : [];
     stock.history.push({ date, qty, recipient, memo });
+    stock.localEdited = true;
 
     saveLocalState();
     rerenderAll();
@@ -1730,28 +2414,31 @@
   document.getElementById('purchasesSearch').addEventListener('input', renderPurchases);
   document.getElementById('contactsSearch').addEventListener('input', renderContacts);
 
-  // Boot: load v2 local state first; migrate v1 (resetting legacy unpaid) if present; else seed from Google Sheets
-  const savedV2 = loadLocalState(STORAGE_KEY);
-  if (savedV2 && Array.isArray(savedV2.items) && savedV2.items.length > 0) {
-    p2pState.items = savedV2.items.map(normalizeItem);
-    p2pState.contacts = savedV2.contacts || [];
-    p2pState.stocks = Array.isArray(savedV2.stocks) ? savedV2.stocks : [];
-    syncStocksFromItems(p2pState.items);
+  initAllAutocompletes();
+
+  // Boot: load v3 local state first; migrate from v2/v1 & refresh consolidated sheet stocks (incl. DMEM)
+  const savedV3 = loadLocalState(STORAGE_KEY);
+  if (savedV3 && Array.isArray(savedV3.items) && savedV3.items.length > 0) {
+    p2pState.items = savedV3.items.map(normalizeItem);
+    p2pState.contacts = savedV3.contacts || [];
+    p2pState.stocks = Array.isArray(savedV3.stocks) ? savedV3.stocks : [];
     rerenderAll();
-    document.getElementById('sheetSyncStatus').textContent = `로컬 자동저장 활성화 · 과거 미수금 리셋 · 마지막 저장 ${new Date(
-      savedV2.savedAt
+    document.getElementById('sheetSyncStatus').textContent = `Google 시트 연결됨 (읽기 동기화) · 마지막 저장 ${new Date(
+      savedV3.savedAt
     ).toLocaleTimeString('ko-KR')}`;
   } else {
-    const savedV1 = loadLocalState(LEGACY_STORAGE_KEY);
-    if (savedV1 && Array.isArray(savedV1.items) && savedV1.items.length > 0) {
-      p2pState.items = savedV1.items.map(normalizeItem);
-      p2pState.contacts = savedV1.contacts || [];
-      p2pState.stocks = [];
+    const prev = loadLocalState(V2_STORAGE_KEY) || loadLocalState(LEGACY_STORAGE_KEY);
+    if (prev && Array.isArray(prev.items) && prev.items.length > 0) {
+      p2pState.items = prev.items.map(normalizeItem);
+      p2pState.contacts = prev.contacts || [];
+      p2pState.stocks = Array.isArray(prev.stocks)
+        ? prev.stocks.filter((s) => s.source === 'local')
+        : [];
       syncStocksFromItems(p2pState.items);
       saveLocalState();
       rerenderAll();
-      document.getElementById('sheetSyncStatus').textContent =
-        '로컬 자동저장 활성화 · 기존 시트 미수금 리셋(0원) 적용 완료';
+      // v3 업그레이드 시 시트 연속행(웰진 DMEM 등) 포함 최신 스톡을 자동 동기화
+      syncFromGoogleSheets(false, true);
     } else {
       syncFromGoogleSheets(true);
     }

@@ -379,32 +379,55 @@
 
   <!-- 신규 주문 등록 모달 -->
   <div id="orderModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="orderModalTitle">
-    <div class="modal" style="max-width: 560px; max-height: 90vh; overflow-y: auto;">
+    <div class="modal" style="max-width: 580px; max-height: 90vh; overflow-y: auto;">
       <h3 id="orderModalTitle">신규 주문 등록</h3>
-      <p>신규 등록한 주문부터 미수금이 누적되며, 입고완료 · 부분결제 · 결제완료 처리 및 엑셀(.xlsx) 내보내기가 가능합니다.</p>
+      <p>품목·브랜드·Cat# 중 일부만 입력해도 과거 주문 이력에서 추천되며, 선택 시 나머지 칸이 자동 채워집니다.</p>
+
+      <div id="ordQuickChipsWrap" class="quick-chips-wrap" style="display: none;">
+        <div class="quick-chips-label">
+          <span>자주 주문한 품목 빠른 입력</span>
+          <span style="font-weight: 400; color: var(--text-light);">클릭 시 자동 완성</span>
+        </div>
+        <div id="ordQuickChips" class="quick-chips"></div>
+      </div>
 
       <label for="ordVendor">업체명 (직접 입력 또는 선택)</label>
-      <input id="ordVendor" list="vendorDatalist" placeholder="예: 네이처사이언스, BTB(동인)" />
+      <div class="ac-wrap">
+        <input id="ordVendor" type="text" autocomplete="off" placeholder="예: 네이처사이언스, BTB(동인), 웰진" />
+        <div id="ac-ordVendor" class="ac-dropdown"></div>
+      </div>
       <datalist id="vendorDatalist"></datalist>
 
-      <label for="ordItem">품목명 (Item) *</label>
-      <input id="ordItem" type="text" placeholder="예: 15ml conical tube" />
+      <label for="ordItem">품목명 (Item) * <span style="font-weight: 400; color: var(--text-light);">— 일부만 입력하면 브랜드·Cat#·단가 자동 추천</span></label>
+      <div class="ac-wrap">
+        <input id="ordItem" type="text" autocomplete="off" placeholder="예: 15ml, DMEM, conical, tip 등 일부만 입력" />
+        <div id="ac-ordItem" class="ac-dropdown"></div>
+      </div>
 
       <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
         <div>
           <label for="ordBrand">브랜드 (Brand)</label>
-          <input id="ordBrand" type="text" placeholder="예: SPL" />
+          <div class="ac-wrap">
+            <input id="ordBrand" type="text" autocomplete="off" placeholder="예: SPL, 웰진, Thermo" />
+            <div id="ac-ordBrand" class="ac-dropdown"></div>
+          </div>
         </div>
         <div>
-          <label for="ordCatalog">Cat#</label>
-          <input id="ordCatalog" type="text" placeholder="예: 50015" />
+          <label for="ordCatalog">Cat# (Catalogue No.)</label>
+          <div class="ac-wrap">
+            <input id="ordCatalog" type="text" autocomplete="off" placeholder="예: 50015, LM001-05" />
+            <div id="ac-ordCatalog" class="ac-dropdown"></div>
+          </div>
         </div>
       </div>
 
       <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px;">
         <div>
           <label for="ordSize">규격 (Size & Unit)</label>
-          <input id="ordSize" type="text" placeholder="예: 500/box" />
+          <div class="ac-wrap">
+            <input id="ordSize" type="text" autocomplete="off" placeholder="예: 500/box, 500ml" />
+            <div id="ac-ordSize" class="ac-dropdown"></div>
+          </div>
         </div>
         <div>
           <label for="ordQty">수량</label>
@@ -419,7 +442,10 @@
       <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
         <div>
           <label for="ordPurchaser">주문자</label>
-          <input id="ordPurchaser" type="text" placeholder="예: 이승환" />
+          <div class="ac-wrap">
+            <input id="ordPurchaser" type="text" autocomplete="off" placeholder="예: 송규예" />
+            <div id="ac-ordPurchaser" class="ac-dropdown"></div>
+          </div>
         </div>
         <div>
           <label for="ordDate">주문일</label>
@@ -475,28 +501,43 @@
 
   <!-- 선결제 스톡 등록 모달 -->
   <div id="stockModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="stockModalTitle">
-    <div class="modal" style="max-width: 540px; max-height: 90vh; overflow-y: auto;">
+    <div class="modal" style="max-width: 560px; max-height: 90vh; overflow-y: auto;">
       <h3 id="stockModalTitle">선결제 스톡 (Stock) 등록</h3>
-      <p>선결제 후 분할 수령하는 물품의 잔여 수량을 등록하고 수령 시마다 차감 관리합니다.</p>
+      <p>선결제 후 분할 수령하는 물품의 잔여 수량을 등록합니다. 품목·브랜드·Cat# 일부 입력 시 기존 주문 이력에서 자동 추천됩니다.</p>
 
       <label for="stkVendor">업체명 (직접 입력 또는 선택)</label>
-      <input id="stkVendor" list="vendorDatalist" placeholder="예: 네이처사이언스, BTB(동인)" />
+      <div class="ac-wrap">
+        <input id="stkVendor" type="text" autocomplete="off" placeholder="예: 웰진, 엔지노믹스, BTB(동인)" />
+        <div id="ac-stkVendor" class="ac-dropdown"></div>
+      </div>
 
       <label for="stkItem">품목명 (Item) *</label>
-      <input id="stkItem" type="text" placeholder="예: 15ml conical tube" />
+      <div class="ac-wrap">
+        <input id="stkItem" type="text" autocomplete="off" placeholder="예: DMEM, DH5α, 15ml tube 등 일부만 입력" />
+        <div id="ac-stkItem" class="ac-dropdown"></div>
+      </div>
 
       <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px;">
         <div>
           <label for="stkBrand">브랜드</label>
-          <input id="stkBrand" type="text" placeholder="예: SPL" />
+          <div class="ac-wrap">
+            <input id="stkBrand" type="text" autocomplete="off" placeholder="예: 웰진, SPL" />
+            <div id="ac-stkBrand" class="ac-dropdown"></div>
+          </div>
         </div>
         <div>
           <label for="stkCatalog">Cat#</label>
-          <input id="stkCatalog" type="text" placeholder="예: 50015" />
+          <div class="ac-wrap">
+            <input id="stkCatalog" type="text" autocomplete="off" placeholder="예: LM001-05" />
+            <div id="ac-stkCatalog" class="ac-dropdown"></div>
+          </div>
         </div>
         <div>
           <label for="stkSize">규격</label>
-          <input id="stkSize" type="text" placeholder="예: 500/box" />
+          <div class="ac-wrap">
+            <input id="stkSize" type="text" autocomplete="off" placeholder="예: 500ml" />
+            <div id="ac-stkSize" class="ac-dropdown"></div>
+          </div>
         </div>
       </div>
 
@@ -511,7 +552,7 @@
         </div>
         <div>
           <label for="stkUnit">단위</label>
-          <input id="stkUnit" type="text" value="개" placeholder="개, box, pack" />
+          <input id="stkUnit" type="text" value="개" placeholder="개, bottle, box" />
         </div>
       </div>
 
@@ -527,7 +568,7 @@
       </div>
 
       <label for="stkNote">비고 (Note)</label>
-      <input id="stkNote" type="text" placeholder="예: 선결제 stock 10박스 보관" />
+      <input id="stkNote" type="text" placeholder="예: 선결제 stock 100 bottle" />
 
       <div class="modal-actions">
         <button id="btnCloseStockModal" type="button">취소</button>
@@ -557,7 +598,10 @@
       <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
         <div>
           <label for="deductRecipient">수령인</label>
-          <input id="deductRecipient" type="text" placeholder="예: 홍길동" />
+          <div class="ac-wrap">
+            <input id="deductRecipient" type="text" autocomplete="off" placeholder="예: 송규예" />
+            <div id="ac-deductRecipient" class="ac-dropdown"></div>
+          </div>
         </div>
         <div>
           <label for="deductMemo">메모</label>

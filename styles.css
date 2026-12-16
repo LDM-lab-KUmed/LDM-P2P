@@ -876,6 +876,137 @@ table.data-table tr:hover td {
   font-size: 13px;
   margin-bottom: 14px;
 }
+
+/* Smart Autocomplete */
+.ac-wrap {
+  position: relative;
+}
+
+.ac-wrap input {
+  margin-bottom: 14px;
+}
+
+.ac-dropdown {
+  position: absolute;
+  top: calc(100% - 12px);
+  left: 0;
+  right: 0;
+  background: var(--surface);
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  box-shadow: 0 12px 24px -4px rgba(15, 23, 42, 0.16);
+  max-height: 230px;
+  overflow-y: auto;
+  z-index: 80;
+  display: none;
+}
+
+.ac-dropdown.open {
+  display: block;
+}
+
+.ac-header {
+  padding: 6px 10px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-light);
+  background: #f8fafc;
+  border-bottom: 1px solid var(--border);
+  position: sticky;
+  top: 0;
+}
+
+.ac-item {
+  padding: 8px 11px;
+  cursor: pointer;
+  border-bottom: 1px solid #f1f5f9;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  transition: background 0.1s ease;
+}
+
+.ac-item:last-child {
+  border-bottom: none;
+}
+
+.ac-item:hover,
+.ac-item.active {
+  background: var(--primary-soft);
+}
+
+.ac-item-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.ac-item-sub {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ac-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #e0e7ff;
+  color: #3730a3;
+  white-space: nowrap;
+}
+
+.ac-mark {
+  background: #fef08a;
+  color: var(--text);
+  border-radius: 2px;
+  padding: 0 1px;
+}
+
+.quick-chips-wrap {
+  margin-bottom: 12px;
+}
+
+.quick-chips-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+  margin-bottom: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.quick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.quick-chip {
+  padding: 4px 9px;
+  font-size: 11.5px;
+  font-weight: 600;
+  border-radius: 999px;
+  border: 1px solid #bfdbfe;
+  background: var(--primary-soft);
+  color: var(--primary);
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.quick-chip:hover {
+  background: #dbeafe;
+  border-color: var(--primary);
+}
+
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
 
 .toast {
