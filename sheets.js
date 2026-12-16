@@ -2088,6 +2088,232 @@
     });
 
     document.getElementById('ordVendor').addEventListener('input', renderQuickOrderChips);
+    initGlobalItemLookup();
+  }
+
+  function findVendorContact(vendorName) {
+    const clean = String(vendorName || '').replace(/\(주\)|\s+/g, '').toLowerCase();
+    if (!clean) return null;
+    return (
+      p2pState.contacts.find((c) => {
+        const cn = String(c.vendor || '').replace(/\(주\)|\s+/g, '').toLowerCase();
+        return cn && (cn.includes(clean) || clean.includes(cn));
+      }) || null
+    );
+  }
+
+  function openOrderModalWithProduct(p, fallbackItemText = '') {
+    document.getElementById('ordDate').value = todayStr();
+    document.getElementById('ordVendor').value = (p && p.vendor) || '';
+    document.getElementById('ordItem').value = (p && p.item) || fallbackItemText || '';
+    document.getElementById('ordBrand').value = (p && p.brand) || '';
+    document.getElementById('ordCatalog').value = (p && p.catalog) || '';
+    document.getElementById('ordSize').value = (p && p.sizeUnit) || '';
+    document.getElementById('ordQty').value = '1';
+    document.getElementById('ordPrice').value = p && p.priceNoVat > 0 ? String(p.priceNoVat) : '0';
+    document.getElementById('ordNote').value = '';
+    updateOrderTotalPreview();
+    renderQuickOrderChips();
+    orderModal.classList.add('open');
+  }
+
+  function initGlobalItemLookup() {
+    const wrap = document.getElementById('globalLookupWrap');
+    const input = document.getElementById('globalItemSearch');
+    const clearBtn = document.getElementById('globalSearchClear');
+    const dropdown = document.getElementById('globalLookupDropdown');
+    if (!wrap || !input || !dropdown) return;
+
+    let currentMatches = [];
+    let activeIdx = -1;
+
+    function closeDropdown() {
+      dropdown.classList.remove('open');
+      activeIdx = -1;
+    }
+
+    function updateClearBtn() {
+      if (clearBtn) clearBtn.classList.toggle('visible', input.value.trim().length > 0);
+    }
+
+    function highlightActive() {
+      dropdown.querySelectorAll('.lookup-row').forEach((row, idx) => {
+        row.classList.toggle('active', idx === activeIdx);
+      });
+    }
+
+    function renderLookup() {
+      const q = input.value.trim();
+      updateClearBtn();
+
+      const allProducts = p2pState.catalog.products || [];
+      if (allProducts.length === 0) {
+        dropdown.innerHTML = '<div class="empty-state" style="padding:20px;">시트 데이터를 불러오는 중입니다...</div>';
+        dropdown.classList.add('open');
+        return;
+      }
+
+      const matched = q
+        ? allProducts.filter((p) => matchesTokens(q, p.searchRaw, p.searchCompact))
+        : allProducts;
+      currentMatches = matched.slice(0, 16);
+      activeIdx = -1;
+
+      if (currentMatches.length === 0) {
+        dropdown.innerHTML = `
+          <div style="padding: 18px 16px; text-align: center;">
+            <div style="font-size: 13px; color: var(--text-muted); margin-bottom: 10px;">
+              "<strong>${escapeHtml(q)}</strong>"와 일치하는 과거 구매 이력이 없습니다.
+            </div>
+            <button id="btnLookupCreateNew" class="btn-primary" type="button" style="font-size: 12px;">
+              "${escapeHtml(q)}" 신규 주문으로 바로 등록
+            </button>
+          </div>
+        `;
+        dropdown.classList.add('open');
+        const createBtn = document.getElementById('btnLookupCreateNew');
+        if (createBtn) {
+          createBtn.addEventListener('mousedown', (e) => {
+            e.preventDefault();
+            closeDropdown();
+            openOrderModalWithProduct(null, q);
+          });
+        }
+        return;
+      }
+
+      // 업체별 구매 건수 요약
+      const vendorTotals = new Map();
+      for (const p of matched) {
+        if (!p.vendor) continue;
+        vendorTotals.set(p.vendor, (vendorTotals.get(p.vendor) || 0) + p.count);
+      }
+      const topVendors = Array.from(vendorTotals.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 6);
+
+      const summaryTitle = q
+        ? `"${escapeHtml(q)}" 과거 구매 업체 추천 (${matched.length}종)`
+        : '자주 구매한 품목 · 주요 거래 업체 추천 (검색어를 입력해 찾아보세요)';
+
+      const vendorChipsHtml = topVendors
+        .map(
+          ([vName, cnt]) =>
+            `<span class="lookup-vendor-chip">${escapeHtml(vName)} <span style="opacity:0.8;">${cnt}회</span></span>`
+        )
+        .join('');
+
+      const rowsHtml = currentMatches
+        .map((p, idx) => {
+          const contact = findVendorContact(p.vendor);
+          const metaParts = [
+            p.brand ? `브랜드: <strong>${highlightText(p.brand, q)}</strong>` : '',
+            p.catalog ? `Cat#: <strong>${highlightText(p.catalog, q)}</strong>` : '',
+            p.sizeUnit ? `규격: ${escapeHtml(p.sizeUnit)}` : '',
+            p.priceNoVat > 0 ? `최근 단가: ${formatWon(p.priceNoVat)} (-VAT)` : '',
+            p.lastOrderDate ? `최근 주문: ${escapeHtml(p.lastOrderDate)}` : '',
+            contact && contact.phone ? `📞 ${escapeHtml(contact.phone)}` : '',
+          ].filter(Boolean);
+
+          return `
+            <div class="lookup-row" data-lookup-idx="${idx}" role="option">
+              <div class="lookup-row-info">
+                <div class="lookup-row-top">
+                  <span class="lookup-vendor-badge">${highlightText(p.vendor || '기타업체', q)}</span>
+                  <span class="lookup-item-name">${highlightText(p.item, q)}</span>
+                  <span class="ac-badge">${p.count}회 구매</span>
+                </div>
+                <div class="lookup-row-meta">${metaParts.join(' · ')}</div>
+              </div>
+              <div class="lookup-row-actions">
+                <button class="btn-lookup-history" data-lookup-idx="${idx}" type="button" style="padding: 5px 9px; font-size: 11.5px;">이력 보기</button>
+                <button class="btn-primary btn-lookup-order" data-lookup-idx="${idx}" type="button" style="padding: 5px 10px; font-size: 11.5px;">바로 주문</button>
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+
+      dropdown.innerHTML = `
+        <div class="lookup-summary">
+          <div style="font-size: 12px; font-weight: 700; color: var(--text-muted);">${summaryTitle}</div>
+          <div class="lookup-vendor-chips">${vendorChipsHtml}</div>
+        </div>
+        ${rowsHtml}
+      `;
+      dropdown.classList.add('open');
+
+      dropdown.querySelectorAll('.btn-lookup-order').forEach((btn) => {
+        btn.addEventListener('mousedown', (e) => {
+          e.preventDefault();
+          const picked = currentMatches[Number(btn.dataset.lookupIdx)];
+          if (!picked) return;
+          closeDropdown();
+          openOrderModalWithProduct(picked);
+          showToast(`"${picked.vendor}" · "${picked.item}" 정보가 주문 창에 자동 입력되었습니다.`);
+        });
+      });
+
+      dropdown.querySelectorAll('.btn-lookup-history').forEach((btn) => {
+        btn.addEventListener('mousedown', (e) => {
+          e.preventDefault();
+          const picked = currentMatches[Number(btn.dataset.lookupIdx)];
+          if (!picked) return;
+          closeDropdown();
+          switchTab('purchases');
+          p2pState.purchaseView = 'list';
+          document.querySelectorAll('[data-purchase-view]').forEach((b) => {
+            b.classList.toggle('active', b.dataset.purchaseView === 'list');
+          });
+          const vSel = document.getElementById('purchasesVendorFilter');
+          vSel.value = [...vSel.options].some((o) => o.value === picked.vendor) ? picked.vendor : 'all';
+          document.getElementById('purchasesStatusFilter').value = 'all';
+          document.getElementById('purchasesSearch').value = picked.catalog || picked.item;
+          renderPurchases();
+        });
+      });
+    }
+
+    input.addEventListener('focus', renderLookup);
+    input.addEventListener('input', renderLookup);
+    input.addEventListener('keydown', (e) => {
+      if (!dropdown.classList.contains('open')) return;
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        if (currentMatches.length > 0) {
+          activeIdx = (activeIdx + 1) % currentMatches.length;
+          highlightActive();
+        }
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (currentMatches.length > 0) {
+          activeIdx = activeIdx <= 0 ? currentMatches.length - 1 : activeIdx - 1;
+          highlightActive();
+        }
+      } else if (e.key === 'Enter' && activeIdx >= 0 && currentMatches[activeIdx]) {
+        e.preventDefault();
+        const picked = currentMatches[activeIdx];
+        closeDropdown();
+        openOrderModalWithProduct(picked);
+        showToast(`"${picked.vendor}" · "${picked.item}" 정보가 주문 창에 자동 입력되었습니다.`);
+      } else if (e.key === 'Escape') {
+        closeDropdown();
+        input.blur();
+      }
+    });
+
+    if (clearBtn) {
+      clearBtn.addEventListener('click', () => {
+        input.value = '';
+        updateClearBtn();
+        renderLookup();
+        input.focus();
+      });
+    }
+
+    document.addEventListener('click', (e) => {
+      if (!wrap.contains(e.target)) closeDropdown();
+    });
   }
 
   // Modals: New Order, Partial Payment, Prepaid Stock, Stock Deduction, Add Contact
@@ -2107,17 +2333,7 @@
   document.getElementById('ordPrice').addEventListener('input', updateOrderTotalPreview);
 
   document.getElementById('btnNewOrder').addEventListener('click', () => {
-    document.getElementById('ordDate').value = todayStr();
-    document.getElementById('ordItem').value = '';
-    document.getElementById('ordBrand').value = '';
-    document.getElementById('ordCatalog').value = '';
-    document.getElementById('ordSize').value = '';
-    document.getElementById('ordQty').value = '1';
-    document.getElementById('ordPrice').value = '0';
-    document.getElementById('ordNote').value = '';
-    updateOrderTotalPreview();
-    renderQuickOrderChips();
-    orderModal.classList.add('open');
+    openOrderModalWithProduct(null);
   });
 
   document.getElementById('btnCloseOrderModal').addEventListener('click', () => orderModal.classList.remove('open'));

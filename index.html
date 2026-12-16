@@ -39,6 +39,22 @@
   </nav>
 
   <main class="container">
+    <!-- ==================== 품목 → 과거 구매 업체 빠른 검색 ==================== -->
+    <div id="globalLookupWrap" class="global-lookup-wrap">
+      <div class="global-lookup-box">
+        <span class="global-lookup-icon" aria-hidden="true">🔍</span>
+        <input
+          id="globalItemSearch"
+          type="search"
+          autocomplete="off"
+          placeholder="품목명, 브랜드, Cat# 검색 → 이전에 어느 업체에서 구매했는지 추천 목록 확인 (예: DMEM, 15ml tube, tip, LM001)"
+        />
+        <span class="global-lookup-hint">업체·규격·단가 바로 확인</span>
+        <button id="globalSearchClear" class="global-lookup-clear" type="button" aria-label="검색어 지우기">×</button>
+      </div>
+      <div id="globalLookupDropdown" class="lookup-dropdown" role="listbox" aria-label="품목별 과거 구매 업체 추천 목록"></div>
+    </div>
+
     <!-- ==================== 1. 대시보드 · 미수금 ==================== -->
     <section id="tab-dashboard" class="tab-view active">
       <div class="kpi-grid">
