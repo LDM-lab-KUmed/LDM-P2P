@@ -1596,6 +1596,8 @@
     p2pState.catalog = { products, catalogs, brands, sizes, vendors, purchasers };
   }
 
+  let refreshGlobalLookupIfOpen = () => {};
+
   function rerenderAll() {
     rebuildCategoriesAndSummaries();
     buildAutocompleteCatalog();
@@ -1605,6 +1607,7 @@
     renderStocks();
     renderPurchases();
     renderContacts();
+    refreshGlobalLookupIfOpen();
   }
 
   // Excel (.xlsx) Export via SheetJS
@@ -2198,16 +2201,19 @@
   function initGlobalItemLookup() {
     const wrap = document.getElementById('globalLookupWrap');
     const input = document.getElementById('globalItemSearch');
+    const searchBtn = document.getElementById('btnGlobalSearch');
     const clearBtn = document.getElementById('globalSearchClear');
     const dropdown = document.getElementById('globalLookupDropdown');
     if (!wrap || !input || !dropdown) return;
 
     let currentMatches = [];
     let activeIdx = -1;
+    let selectedVendorFilter = '';
 
     function closeDropdown() {
       dropdown.classList.remove('open');
       activeIdx = -1;
+      selectedVendorFilter = '';
     }
 
     function updateClearBtn() {
@@ -2220,24 +2226,61 @@
       });
     }
 
+    function pickOrder(picked) {
+      if (!picked) return;
+      closeDropdown();
+      openOrderModalWithProduct(picked);
+      showToast(`"${picked.vendor}" · "${picked.item}" 정보가 주문 창에 자동 입력되었습니다.`);
+    }
+
+    function pickHistory(picked) {
+      if (!picked) return;
+      closeDropdown();
+      switchTab('purchases');
+      p2pState.purchaseView = 'list';
+      document.querySelectorAll('[data-purchase-view]').forEach((b) => {
+        b.classList.toggle('active', b.dataset.purchaseView === 'list');
+      });
+      const vSel = document.getElementById('purchasesVendorFilter');
+      vSel.value = [...vSel.options].some((o) => o.value === picked.vendor) ? picked.vendor : 'all';
+      document.getElementById('purchasesStatusFilter').value = 'all';
+      document.getElementById('purchasesSearch').value = picked.catalog || picked.item;
+      renderPurchases();
+    }
+
     function renderLookup() {
       const q = input.value.trim();
       updateClearBtn();
 
       const allProducts = p2pState.catalog.products || [];
       if (allProducts.length === 0) {
-        dropdown.innerHTML = '<div class="empty-state" style="padding:20px;">시트 데이터를 불러오는 중입니다...</div>';
+        dropdown.innerHTML = '<div class="empty-state" style="padding:20px;">시트 데이터를 불러오는 중입니다... 잠시만 기다려 주세요.</div>';
         dropdown.classList.add('open');
         return;
       }
 
-      const matched = q
+      const matchedAll = q
         ? allProducts.filter((p) => matchesTokens(q, p.searchRaw, p.searchCompact))
         : allProducts;
-      currentMatches = matched.slice(0, 16);
+
+      // 업체별 구매 건수 요약 (필터 적용 전 전체 일치 품목 기준)
+      const vendorTotals = new Map();
+      for (const p of matchedAll) {
+        if (!p.vendor) continue;
+        vendorTotals.set(p.vendor, (vendorTotals.get(p.vendor) || 0) + p.count);
+      }
+      if (selectedVendorFilter && !vendorTotals.has(selectedVendorFilter)) {
+        selectedVendorFilter = '';
+      }
+
+      const filteredByVendor = selectedVendorFilter
+        ? matchedAll.filter((p) => p.vendor === selectedVendorFilter)
+        : matchedAll;
+
+      currentMatches = filteredByVendor.slice(0, 20);
       activeIdx = -1;
 
-      if (currentMatches.length === 0) {
+      if (matchedAll.length === 0) {
         dropdown.innerHTML = `
           <div style="padding: 18px 16px; text-align: center;">
             <div style="font-size: 13px; color: var(--text-muted); margin-bottom: 10px;">
@@ -2251,8 +2294,7 @@
         dropdown.classList.add('open');
         const createBtn = document.getElementById('btnLookupCreateNew');
         if (createBtn) {
-          createBtn.addEventListener('mousedown', (e) => {
-            e.preventDefault();
+          createBtn.addEventListener('click', () => {
             closeDropdown();
             openOrderModalWithProduct(null, q);
           });
@@ -2260,24 +2302,18 @@
         return;
       }
 
-      // 업체별 구매 건수 요약
-      const vendorTotals = new Map();
-      for (const p of matched) {
-        if (!p.vendor) continue;
-        vendorTotals.set(p.vendor, (vendorTotals.get(p.vendor) || 0) + p.count);
-      }
       const topVendors = Array.from(vendorTotals.entries())
         .sort((a, b) => b[1] - a[1])
-        .slice(0, 6);
+        .slice(0, 8);
 
       const summaryTitle = q
-        ? `"${escapeHtml(q)}" 과거 구매 업체 추천 (${matched.length}종)`
-        : '자주 구매한 품목 · 주요 거래 업체 추천 (검색어를 입력해 찾아보세요)';
+        ? `"${escapeHtml(q)}" 과거 구매 업체 추천 (${filteredByVendor.length}종${selectedVendorFilter ? ` · ${escapeHtml(selectedVendorFilter)} 필터` : ''})`
+        : '자주 구매한 품목 · 주요 거래 업체 추천 (검색어 입력 또는 업체 클릭)';
 
       const vendorChipsHtml = topVendors
         .map(
           ([vName, cnt]) =>
-            `<span class="lookup-vendor-chip">${escapeHtml(vName)} <span style="opacity:0.8;">${cnt}회</span></span>`
+            `<button class="lookup-vendor-chip ${selectedVendorFilter === vName ? 'active' : ''}" data-vendor-chip="${escapeHtml(vName)}" type="button">${escapeHtml(vName)} <span style="opacity:0.85;">${cnt}회</span></button>`
         )
         .join('');
 
@@ -2321,68 +2357,94 @@
       `;
       dropdown.classList.add('open');
 
+      dropdown.querySelectorAll('.lookup-vendor-chip').forEach((chip) => {
+        chip.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const v = chip.dataset.vendorChip;
+          selectedVendorFilter = selectedVendorFilter === v ? '' : v;
+          renderLookup();
+        });
+      });
+
+      dropdown.querySelectorAll('.lookup-row').forEach((row) => {
+        row.addEventListener('click', () => {
+          pickOrder(currentMatches[Number(row.dataset.lookupIdx)]);
+        });
+      });
+
       dropdown.querySelectorAll('.btn-lookup-order').forEach((btn) => {
-        btn.addEventListener('mousedown', (e) => {
-          e.preventDefault();
-          const picked = currentMatches[Number(btn.dataset.lookupIdx)];
-          if (!picked) return;
-          closeDropdown();
-          openOrderModalWithProduct(picked);
-          showToast(`"${picked.vendor}" · "${picked.item}" 정보가 주문 창에 자동 입력되었습니다.`);
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          pickOrder(currentMatches[Number(btn.dataset.lookupIdx)]);
         });
       });
 
       dropdown.querySelectorAll('.btn-lookup-history').forEach((btn) => {
-        btn.addEventListener('mousedown', (e) => {
-          e.preventDefault();
-          const picked = currentMatches[Number(btn.dataset.lookupIdx)];
-          if (!picked) return;
-          closeDropdown();
-          switchTab('purchases');
-          p2pState.purchaseView = 'list';
-          document.querySelectorAll('[data-purchase-view]').forEach((b) => {
-            b.classList.toggle('active', b.dataset.purchaseView === 'list');
-          });
-          const vSel = document.getElementById('purchasesVendorFilter');
-          vSel.value = [...vSel.options].some((o) => o.value === picked.vendor) ? picked.vendor : 'all';
-          document.getElementById('purchasesStatusFilter').value = 'all';
-          document.getElementById('purchasesSearch').value = picked.catalog || picked.item;
-          renderPurchases();
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          pickHistory(currentMatches[Number(btn.dataset.lookupIdx)]);
         });
       });
     }
 
+    refreshGlobalLookupIfOpen = () => {
+      if (dropdown.classList.contains('open') || document.activeElement === input) {
+        renderLookup();
+      }
+    };
+
     input.addEventListener('focus', renderLookup);
-    input.addEventListener('input', renderLookup);
+    input.addEventListener('input', () => {
+      selectedVendorFilter = '';
+      renderLookup();
+    });
+    input.addEventListener('compositionend', () => {
+      selectedVendorFilter = '';
+      renderLookup();
+    });
+    input.addEventListener('search', () => {
+      selectedVendorFilter = '';
+      renderLookup();
+    });
     input.addEventListener('keydown', (e) => {
-      if (!dropdown.classList.contains('open')) return;
       if (e.key === 'ArrowDown') {
+        if (!dropdown.classList.contains('open')) renderLookup();
         e.preventDefault();
         if (currentMatches.length > 0) {
           activeIdx = (activeIdx + 1) % currentMatches.length;
           highlightActive();
         }
       } else if (e.key === 'ArrowUp') {
+        if (!dropdown.classList.contains('open')) return;
         e.preventDefault();
         if (currentMatches.length > 0) {
           activeIdx = activeIdx <= 0 ? currentMatches.length - 1 : activeIdx - 1;
           highlightActive();
         }
-      } else if (e.key === 'Enter' && activeIdx >= 0 && currentMatches[activeIdx]) {
+      } else if (e.key === 'Enter') {
         e.preventDefault();
-        const picked = currentMatches[activeIdx];
-        closeDropdown();
-        openOrderModalWithProduct(picked);
-        showToast(`"${picked.vendor}" · "${picked.item}" 정보가 주문 창에 자동 입력되었습니다.`);
+        if (dropdown.classList.contains('open') && activeIdx >= 0 && currentMatches[activeIdx]) {
+          pickOrder(currentMatches[activeIdx]);
+        } else {
+          renderLookup();
+        }
       } else if (e.key === 'Escape') {
         closeDropdown();
         input.blur();
       }
     });
 
+    if (searchBtn) {
+      searchBtn.addEventListener('click', () => {
+        renderLookup();
+        input.focus();
+      });
+    }
+
     if (clearBtn) {
       clearBtn.addEventListener('click', () => {
         input.value = '';
+        selectedVendorFilter = '';
         updateClearBtn();
         renderLookup();
         input.focus();

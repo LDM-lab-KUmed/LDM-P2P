@@ -1121,13 +1121,25 @@ table.data-table tr:hover td {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 3px 9px;
+  padding: 3px 10px;
   border-radius: 999px;
   font-size: 11.5px;
   font-weight: 700;
   background: var(--primary-soft);
   color: var(--primary);
   border: 1px solid #bfdbfe;
+  cursor: pointer;
+}
+
+.lookup-vendor-chip:hover {
+  background: #dbeafe;
+  border-color: var(--primary);
+}
+
+.lookup-vendor-chip.active {
+  background: var(--primary);
+  color: #fff;
+  border-color: var(--primary);
 }
 
 .lookup-row {
@@ -1137,6 +1149,7 @@ table.data-table tr:hover td {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  cursor: pointer;
   transition: background 0.1s ease;
 }
 
@@ -1146,7 +1159,7 @@ table.data-table tr:hover td {
 
 .lookup-row:hover,
 .lookup-row.active {
-  background: #f8fafc;
+  background: var(--primary-soft);
 }
 
 .lookup-row-info {

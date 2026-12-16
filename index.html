@@ -4,7 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>LDM LAB P2P · 구매·결제 관리</title>
-  <link rel="stylesheet" href="./styles.css" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='%231d4ed8'/><text x='50%25' y='55%25' text-anchor='middle' dominant-baseline='middle' font-family='sans-serif' font-weight='800' font-size='24' fill='white'>P2P</text></svg>" />
+  <link rel="stylesheet" href="./styles.css?v=20261216_5" />
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
@@ -47,10 +48,10 @@
           id="globalItemSearch"
           type="search"
           autocomplete="off"
-          placeholder="품목명, 브랜드, Cat# 검색 → 이전에 어느 업체에서 구매했는지 추천 목록 확인 (예: DMEM, 15ml tube, tip, LM001)"
+          placeholder="품목명, 브랜드, Cat#, 업체명 검색 → 과거 구매 업체 추천 목록 (예: DMEM, 15ml, 글러브, LM001)"
         />
-        <span class="global-lookup-hint">업체·규격·단가 바로 확인</span>
         <button id="globalSearchClear" class="global-lookup-clear" type="button" aria-label="검색어 지우기">×</button>
+        <button id="btnGlobalSearch" class="btn-primary" type="button" style="padding: 7px 14px; font-size: 13px;">검색</button>
       </div>
       <div id="globalLookupDropdown" class="lookup-dropdown" role="listbox" aria-label="품목별 과거 구매 업체 추천 목록"></div>
     </div>
@@ -675,8 +676,8 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="./config.js"></script>
-  <script src="./sheets.js"></script>
-  <script src="./app.js"></script>
+  <script src="./config.js?v=20261216_5"></script>
+  <script src="./sheets.js?v=20261216_5"></script>
+  <script src="./app.js?v=20261216_5"></script>
 </body>
 </html>
