@@ -4,8 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>LDM LAB P2P · 구매·결제 관리</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='%231d4ed8'/><text x='50%25' y='55%25' text-anchor='middle' dominant-baseline='middle' font-family='sans-serif' font-weight='800' font-size='24' fill='white'>P2P</text></svg>" />
-  <link rel="stylesheet" href="./styles.css?v=20261217_6" />
+  <link rel="icon" type="image/png" href="./assets/favicon.png?v=20261217_8" />
+  <link rel="stylesheet" href="./styles.css?v=20261217_8" />
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
@@ -13,7 +13,9 @@
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand">
-        <div class="brand-badge">P2P</div>
+        <div class="brand-badge" title="LDM LAB 합성생물학 · 광유전학 마스코트">
+          <img src="./assets/ldm-mascot.png?v=20261217_8" alt="LDM LAB 마스코트 로고" />
+        </div>
         <div>
           <h1>LDM LAB 구매·결제 관리</h1>
           <p id="sheetSyncStatus">데이터 불러오는 중...</p>
@@ -736,8 +738,8 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="./config.js?v=20261217_7"></script>
-  <script src="./sheets.js?v=20261217_7"></script>
-  <script src="./app.js?v=20261217_7"></script>
+  <script src="./config.js?v=20261217_8"></script>
+  <script src="./sheets.js?v=20261217_8"></script>
+  <script src="./app.js?v=20261217_8"></script>
 </body>
 </html>

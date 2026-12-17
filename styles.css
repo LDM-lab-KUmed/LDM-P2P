@@ -1,22 +1,24 @@
 :root {
-  --bg: #f6f8fb;
+  --bg: #faf7f8;
   --surface: #ffffff;
-  --surface-subtle: #f1f5f9;
-  --border: #e2e8f0;
-  --text: #0f172a;
-  --text-muted: #475569;
-  --text-light: #64748b;
-  --primary: #1d4ed8;
-  --primary-hover: #1e40af;
-  --primary-soft: #eff6ff;
+  --surface-subtle: #f5eff1;
+  --border: #e8dce0;
+  --text: #1c1316;
+  --text-muted: #5c4b51;
+  --text-light: #826f76;
+  --primary: #8b0029;
+  --primary-hover: #6d0020;
+  --primary-soft: #fdf2f5;
+  --primary-soft-hover: #f9e3ea;
+  --primary-border: #e9bcc9;
   --success: #15803d;
   --success-soft: #f0fdf4;
   --warning: #b45309;
   --warning-soft: #fffbeb;
-  --danger: #b91c1c;
+  --danger: #c81e1e;
   --danger-soft: #fef2f2;
   --radius: 12px;
-  --shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow: 0 1px 3px rgba(42, 15, 24, 0.06), 0 1px 2px rgba(42, 15, 24, 0.04);
 }
 
 * {
@@ -35,6 +37,7 @@ body {
 /* Header */
 .topbar {
   background: var(--surface);
+  border-top: 3px solid var(--primary);
   border-bottom: 1px solid var(--border);
   position: sticky;
   top: 0;
@@ -44,7 +47,7 @@ body {
 .topbar-inner {
   max-width: 1360px;
   margin: 0 auto;
-  padding: 12px 20px;
+  padding: 10px 20px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -59,22 +62,36 @@ body {
 }
 
 .brand-badge {
-  width: 38px;
-  height: 38px;
-  border-radius: 10px;
-  background: var(--primary);
-  color: #fff;
+  width: 48px;
+  height: 48px;
+  border-radius: 13px;
+  background: #faf6ee;
+  border: 1.5px solid var(--primary-border);
+  box-shadow: 0 2px 6px rgba(139, 0, 41, 0.12);
   display: grid;
   place-items: center;
-  font-weight: 800;
-  font-size: 14px;
-  letter-spacing: -0.02em;
+  overflow: hidden;
+  flex-shrink: 0;
+  transition: transform 0.18s ease, border-color 0.18s ease;
+}
+
+.brand-badge:hover {
+  transform: scale(1.06) rotate(-3deg);
+  border-color: var(--primary);
+}
+
+.brand-badge img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .brand h1 {
   margin: 0;
   font-size: 17px;
   font-weight: 800;
+  color: var(--text);
 }
 
 .brand p {
@@ -334,7 +351,7 @@ button:disabled {
 
 .unpaid-row:hover {
   background: var(--primary-soft);
-  border-color: #bfdbfe;
+  border-color: var(--primary-border);
 }
 
 .unpaid-row-top {
@@ -367,7 +384,7 @@ button:disabled {
 
 .bar-fill {
   height: 100%;
-  background: #ef4444;
+  background: #b91c3a;
   border-radius: 999px;
 }
 
@@ -441,14 +458,14 @@ table.data-table td {
 }
 
 table.data-table th {
-  background: #f8fafc;
+  background: #fbf7f8;
   font-weight: 700;
   color: var(--text-muted);
   white-space: nowrap;
 }
 
 table.data-table tr:hover td {
-  background: #f8fafc;
+  background: #fdf8f9;
 }
 
 .num {
@@ -472,8 +489,8 @@ table.data-table tr:hover td {
 .pill-unpaid { background: #fee2e2; color: #b91c1c; }
 .pill-partial { background: #ffedd5; color: #c2410c; }
 .pill-paid { background: #dcfce7; color: #166534; }
-.pill-legacy { background: #e2e8f0; color: #475569; }
-.pill-stock { background: #e0e7ff; color: #3730a3; }
+.pill-legacy { background: #ece4e7; color: #5c4b51; }
+.pill-stock { background: #f9e6ec; color: #8b0029; }
 .pill-unsynced { background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; margin-left: 4px; font-size: 10px; padding: 2px 6px; }
 
 .btn-sync-pending {
@@ -490,7 +507,7 @@ table.data-table tr:hover td {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #94a3b8;
+  background: #a8999e;
   display: inline-block;
 }
 
@@ -523,7 +540,7 @@ table.data-table tr:hover td {
 }
 
 .kpi-card.clickable:hover {
-  border-color: #93c5fd;
+  border-color: var(--primary-border);
   background: var(--primary-soft);
 }
 
@@ -547,7 +564,7 @@ table.data-table tr:hover td {
 
 .stock-bar-fill {
   height: 100%;
-  background: #4f46e5;
+  background: var(--primary);
   border-radius: 999px;
 }
 
@@ -556,7 +573,7 @@ table.data-table tr:hover td {
 }
 
 .stock-bar-fill.empty {
-  background: #94a3b8;
+  background: #a8999e;
 }
 
 .history-box {
@@ -644,8 +661,8 @@ table.data-table tr:hover td {
 /* Gmail tab styles */
 .notice-banner {
   background: var(--primary-soft);
-  border: 1px solid #bfdbfe;
-  color: #1e3a8a;
+  border: 1px solid var(--primary-border);
+  color: var(--primary-hover);
   border-radius: var(--radius);
   padding: 12px 16px;
   font-size: 13px;
@@ -803,7 +820,7 @@ table.data-table tr:hover td {
   font-weight: 700;
 }
 .badge-quote { background: #ede9fe; color: #5b21b6; }
-.badge-order { background: #dbeafe; color: #1d4ed8; }
+.badge-order { background: var(--primary-soft-hover); color: var(--primary); }
 .badge-invoice { background: #fef3c7; color: #92400e; }
 .badge-payment { background: #fee2e2; color: #b91c1c; }
 .badge-shipping { background: #dcfce7; color: #166534; }
@@ -905,7 +922,7 @@ table.data-table tr:hover td {
   width: 100%;
   max-width: 500px;
   padding: 20px;
-  box-shadow: 0 20px 25px -5px rgba(15, 23, 42, 0.2);
+  box-shadow: 0 20px 25px -5px rgba(42, 15, 24, 0.22);
 }
 .modal h3 { margin: 0 0 8px; font-size: 16px; }
 .modal p { margin: 0 0 14px; font-size: 13px; color: var(--text-muted); }
@@ -934,9 +951,9 @@ table.data-table tr:hover td {
   left: 0;
   right: 0;
   background: var(--surface);
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--primary-border);
   border-radius: 10px;
-  box-shadow: 0 12px 24px -4px rgba(15, 23, 42, 0.16);
+  box-shadow: 0 12px 24px -4px rgba(42, 15, 24, 0.16);
   max-height: 230px;
   overflow-y: auto;
   z-index: 80;
@@ -952,7 +969,7 @@ table.data-table tr:hover td {
   font-size: 11px;
   font-weight: 700;
   color: var(--text-light);
-  background: #f8fafc;
+  background: #fbf7f8;
   border-bottom: 1px solid var(--border);
   position: sticky;
   top: 0;
@@ -961,7 +978,7 @@ table.data-table tr:hover td {
 .ac-item {
   padding: 8px 11px;
   cursor: pointer;
-  border-bottom: 1px solid #f1f5f9;
+  border-bottom: 1px solid var(--surface-subtle);
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -1000,13 +1017,13 @@ table.data-table tr:hover td {
   font-weight: 700;
   padding: 1px 6px;
   border-radius: 999px;
-  background: #e0e7ff;
-  color: #3730a3;
+  background: #f9e6ec;
+  color: var(--primary);
   white-space: nowrap;
 }
 
 .ac-mark {
-  background: #fef08a;
+  background: #fde68a;
   color: var(--text);
   border-radius: 2px;
   padding: 0 1px;
@@ -1037,7 +1054,7 @@ table.data-table tr:hover td {
   font-size: 11.5px;
   font-weight: 600;
   border-radius: 999px;
-  border: 1px solid #bfdbfe;
+  border: 1px solid var(--primary-border);
   background: var(--primary-soft);
   color: var(--primary);
   cursor: pointer;
@@ -1045,7 +1062,7 @@ table.data-table tr:hover td {
 }
 
 .quick-chip:hover {
-  background: #dbeafe;
+  background: var(--primary-soft-hover);
   border-color: var(--primary);
 }
 
@@ -1060,7 +1077,7 @@ table.data-table tr:hover td {
   align-items: center;
   gap: 10px;
   background: var(--surface);
-  border: 1.5px solid #bfdbfe;
+  border: 1.5px solid var(--primary-border);
   border-radius: var(--radius);
   padding: 10px 14px;
   box-shadow: var(--shadow);
@@ -1069,7 +1086,7 @@ table.data-table tr:hover td {
 
 .global-lookup-box:focus-within {
   border-color: var(--primary);
-  box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.12);
+  box-shadow: 0 0 0 3px rgba(139, 0, 41, 0.13);
 }
 
 .global-lookup-icon {
@@ -1125,9 +1142,9 @@ table.data-table tr:hover td {
   left: 0;
   right: 0;
   background: var(--surface);
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--primary-border);
   border-radius: var(--radius);
-  box-shadow: 0 18px 34px -8px rgba(15, 23, 42, 0.18);
+  box-shadow: 0 18px 34px -8px rgba(42, 15, 24, 0.18);
   max-height: 440px;
   overflow-y: auto;
   z-index: 45;
@@ -1140,7 +1157,7 @@ table.data-table tr:hover td {
 
 .lookup-summary {
   padding: 10px 14px;
-  background: #f8fafc;
+  background: #fbf7f8;
   border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
@@ -1169,12 +1186,12 @@ table.data-table tr:hover td {
   font-weight: 700;
   background: var(--primary-soft);
   color: var(--primary);
-  border: 1px solid #bfdbfe;
+  border: 1px solid var(--primary-border);
   cursor: pointer;
 }
 
 .lookup-vendor-chip:hover {
-  background: #dbeafe;
+  background: var(--primary-soft-hover);
   border-color: var(--primary);
 }
 
@@ -1186,7 +1203,7 @@ table.data-table tr:hover td {
 
 .lookup-row {
   padding: 11px 14px;
-  border-bottom: 1px solid #f1f5f9;
+  border-bottom: 1px solid var(--surface-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1264,7 +1281,7 @@ table.data-table tr:hover td {
   position: fixed;
   bottom: 20px;
   right: 20px;
-  background: #0f172a;
+  background: #3a0b19;
   color: #fff;
   padding: 10px 16px;
   border-radius: 8px;
