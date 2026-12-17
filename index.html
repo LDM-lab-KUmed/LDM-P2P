@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>LDM LAB P2P · 구매·결제 관리</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='%231d4ed8'/><text x='50%25' y='55%25' text-anchor='middle' dominant-baseline='middle' font-family='sans-serif' font-weight='800' font-size='24' fill='white'>P2P</text></svg>" />
-  <link rel="stylesheet" href="./styles.css?v=20261216_5" />
+  <link rel="stylesheet" href="./styles.css?v=20261217_6" />
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
@@ -22,8 +22,12 @@
 
       <div class="topbar-actions">
         <button id="btnNewOrder" class="btn-primary" type="button">+ 신규 주문 등록</button>
-        <button id="btnExportExcel" type="button">엑셀(.xlsx) 내보내기</button>
+        <button id="btnPushSheets" type="button" title="웹에서 등록·수정한 내역을 구글 스프레드시트에 전송">시트에 저장</button>
         <button id="btnSyncSheets" type="button">시트 불러오기</button>
+        <button id="btnExportExcel" type="button">엑셀(.xlsx)</button>
+        <button id="btnSyncSettings" type="button" title="Google 스프레드시트 실시간/수동 쓰기 연동 설정">
+          <span id="syncConnDot" class="sync-dot"></span>시트 연동
+        </button>
       </div>
     </div>
   </header>
@@ -674,10 +678,66 @@
     </div>
   </div>
 
+  <!-- Google 스프레드시트 쓰기 연동 설정 모달 -->
+  <div id="sheetSyncModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="sheetSyncModalTitle">
+    <div class="modal" style="max-width: 580px; max-height: 90vh; overflow-y: auto;">
+      <h3 id="sheetSyncModalTitle">Google 스프레드시트 쓰기 연동 설정</h3>
+      <p>Apps Script 웹 앱 URL을 1회만 연결하면 로그인 없이 신규 주문·입고·결제·스톡·연락처를 구글 시트에 <strong>실시간 자동 저장</strong>하거나 <strong>[시트에 저장]</strong> 버튼으로 전송할 수 있습니다.</p>
+
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 12px;">
+        <span id="syncModalStatusPill" class="status-pill">
+          <span class="dot"></span>
+          <span id="syncModalStatusText">연결 안 됨</span>
+        </span>
+        <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+          <button id="btnCopyAppsScript" type="button" style="padding: 5px 10px; font-size: 12px;">Apps Script 코드 복사</button>
+          <a
+            id="linkOpenSpreadsheet"
+            class="btn-link"
+            href="https://docs.google.com/spreadsheets/d/1JcnjUnHdWoy7ZzBRZmgku9boFxIco9WbSWKSQxy4GD8/edit"
+            target="_blank"
+            rel="noopener noreferrer"
+            style="padding: 5px 10px; font-size: 12px;"
+          >구글 시트 열기 ↗</a>
+        </div>
+      </div>
+
+      <label for="syncWebhookUrlInput">Apps Script 웹 앱 URL *</label>
+      <input
+        id="syncWebhookUrlInput"
+        type="url"
+        placeholder="https://script.google.com/macros/s/AKfycb.../exec"
+      />
+
+      <label class="toggle-label" style="margin-bottom: 14px; font-size: 13px; font-weight: 600;">
+        <input id="chkAutoPushSheet" type="checkbox" style="width: auto; margin: 0;" checked />
+        <span>실시간 자동 연동 (신규 등록·입고·결제 시 즉시 시트에 반영)</span>
+      </label>
+
+      <div id="syncTestResult" style="display: none; font-size: 12.5px; margin-bottom: 12px; padding: 8px 10px; border-radius: 8px;"></div>
+
+      <div class="sync-guide-box">
+        <strong>1분 설정 방법 (최초 1회)</strong>
+        <ol>
+          <li>위 <strong>[Apps Script 코드 복사]</strong> 클릭 → <strong>[구글 시트 열기]</strong> → 상단 메뉴 <strong>확장 프로그램 → Apps Script</strong></li>
+          <li>편집기의 기존 코드를 모두 지우고 붙여넣기(<code>Ctrl+V</code>) 후 저장(<code>Ctrl+S</code>)</li>
+          <li>우측 상단 <strong>배포 → 새 배포 → 유형: 웹 앱</strong> 선택 → 실행 계정 <strong>나</strong>, 액세스 권한 <strong>모든 사용자</strong> → <strong>배포</strong></li>
+          <li>생성된 <strong>웹 앱 URL</strong>(<code>.../exec</code>)을 위 입력칸에 붙여넣고 <strong>[연결 테스트] → [저장]</strong> 클릭</li>
+        </ol>
+      </div>
+
+      <div class="modal-actions">
+        <button id="btnTestSyncUrl" type="button">연결 테스트</button>
+        <button id="btnCloseSyncModal" type="button">취소</button>
+        <button id="btnSaveSyncSettings" class="btn-primary" type="button">저장</button>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="./config.js?v=20261216_5"></script>
-  <script src="./sheets.js?v=20261216_5"></script>
-  <script src="./app.js?v=20261216_5"></script>
+  <script src="./config.js?v=20261217_6"></script>
+  <script src="./sheets.js?v=20261217_6"></script>
+  <script src="./app.js?v=20261217_6"></script>
 </body>
 </html>

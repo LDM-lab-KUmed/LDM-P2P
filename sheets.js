@@ -78,6 +78,228 @@
     }
   }
 
+  // ==================== Google Sheets Write-Back Sync (Apps Script) ====================
+  const SYNC_SETTINGS_KEY = 'ldm_p2p_sheet_sync_settings_v1';
+
+  function loadSyncSettings() {
+    try {
+      const raw = localStorage.getItem(SYNC_SETTINGS_KEY);
+      if (!raw) return { webhookUrl: '', autoPush: true };
+      const parsed = JSON.parse(raw);
+      return {
+        webhookUrl: String(parsed.webhookUrl || '').trim(),
+        autoPush: parsed.autoPush !== false,
+      };
+    } catch {
+      return { webhookUrl: '', autoPush: true };
+    }
+  }
+
+  function saveSyncSettings(settings) {
+    try {
+      localStorage.setItem(
+        SYNC_SETTINGS_KEY,
+        JSON.stringify({
+          webhookUrl: String(settings.webhookUrl || '').trim(),
+          autoPush: settings.autoPush !== false,
+        })
+      );
+    } catch (err) {
+      console.error('연동 설정 저장 실패:', err);
+    }
+  }
+
+  function getSyncWebhookUrl() {
+    const s = loadSyncSettings();
+    return s.webhookUrl || String(cfg.SYNC_WEBHOOK_URL || '').trim();
+  }
+
+  function isAutoPushEnabled() {
+    return loadSyncSettings().autoPush;
+  }
+
+  function getPendingSyncRecords() {
+    const orders = p2pState.items.filter((x) => x.sheetDirty);
+    const stocks = p2pState.stocks.filter((s) => s.sheetDirty && !s.deleted);
+    const contacts = p2pState.contacts.filter((c) => c.sheetDirty);
+    return {
+      orders,
+      stocks,
+      contacts,
+      total: orders.length + stocks.length + contacts.length,
+    };
+  }
+
+  function updatePushButtonUI() {
+    const pushBtn = document.getElementById('btnPushSheets');
+    const dot = document.getElementById('syncConnDot');
+    const url = getSyncWebhookUrl();
+    const pending = getPendingSyncRecords();
+
+    if (dot) dot.classList.toggle('on', Boolean(url));
+    if (pushBtn) {
+      pushBtn.textContent = pending.total > 0 ? `시트에 저장 (${pending.total})` : '시트에 저장';
+      pushBtn.classList.toggle('btn-sync-pending', pending.total > 0);
+    }
+  }
+
+  async function postToSheetSync(payload, overrideUrl) {
+    const url = String(overrideUrl || getSyncWebhookUrl() || '').trim();
+    if (!url) throw new Error('Apps Script 웹 앱 URL이 설정되지 않았습니다.');
+
+    // text/plain 으로 전송해야 Apps Script 웹 앱에서 CORS preflight(OPTIONS) 없이 바로 JSON 응답 수신
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(payload),
+      redirect: 'follow',
+    });
+
+    const text = await res.text();
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      throw new Error('Apps Script 응답 파싱 실패 — 웹 앱 배포 시 액세스 권한을 "모든 사용자"로 설정했는지 확인해 주세요.');
+    }
+    if (!data || !data.ok) {
+      throw new Error((data && data.error) || '시트 반영 오류가 발생했습니다.');
+    }
+    return data;
+  }
+
+  function applyOrderSyncResult(order, res) {
+    if (!order || !res) return;
+    order.sheetDirty = false;
+    order.sheetSynced = true;
+    if (res.sheetName) order.originSheet = res.sheetName;
+    if (res.rowNumber) order.sheetRowNumber = res.rowNumber;
+  }
+
+  async function pushSingleRecordToSheet(kind, record) {
+    const url = getSyncWebhookUrl();
+    if (!url || !isAutoPushEnabled()) {
+      updatePushButtonUI();
+      return;
+    }
+
+    const statusEl = document.getElementById('sheetSyncStatus');
+    try {
+      let data;
+      if (kind === 'order') {
+        data = await postToSheetSync({ action: 'upsert_order', order: record });
+        applyOrderSyncResult(record, data.result);
+      } else if (kind === 'stock') {
+        data = await postToSheetSync({ action: 'upsert_stock', stock: record });
+        record.sheetDirty = false;
+        record.sheetSynced = true;
+      } else if (kind === 'contact') {
+        data = await postToSheetSync({ action: 'append_contact', contact: record });
+        record.sheetDirty = false;
+        record.sheetSynced = true;
+      }
+
+      saveLocalState();
+      rerenderAll();
+      const loc =
+        data && data.result && data.result.sheetName
+          ? `${data.result.sheetName}${data.result.rowNumber ? ` ${data.result.rowNumber}행` : ''}`
+          : 'Google 시트';
+      if (statusEl) {
+        statusEl.textContent = `Google 시트 양방향 연동됨 · 방금 반영 (${loc})`;
+      }
+      showToast(`Google 시트(${loc})에 실시간 저장되었습니다.`);
+    } catch (err) {
+      console.error('실시간 시트 저장 실패:', err);
+      updatePushButtonUI();
+      showToast(`로컬 저장됨 (시트 전송 실패: 상단 [시트에 저장]으로 재시도)`);
+    }
+  }
+
+  async function pushPendingChangesToSheets() {
+    const url = getSyncWebhookUrl();
+    if (!url) {
+      openSheetSyncModal();
+      showToast('먼저 Apps Script 웹 앱 URL을 1회 연결해 주세요.');
+      return;
+    }
+
+    const pending = getPendingSyncRecords();
+    if (pending.total === 0) {
+      showToast('모든 변경 내역이 이미 Google 스프레드시트에 반영되어 있습니다.');
+      return;
+    }
+
+    const pushBtn = document.getElementById('btnPushSheets');
+    const statusEl = document.getElementById('sheetSyncStatus');
+    if (pushBtn) {
+      pushBtn.disabled = true;
+      pushBtn.textContent = `전송 중 (${pending.total})...`;
+    }
+
+    try {
+      const data = await postToSheetSync({
+        action: 'sync_batch',
+        orders: pending.orders,
+        stocks: pending.stocks,
+        contacts: pending.contacts,
+      });
+
+      const orderResMap = new Map((data.orderResults || []).map((r) => [r.id, r]));
+      for (const o of pending.orders) {
+        applyOrderSyncResult(o, orderResMap.get(o.id) || { sheetName: o.originSheet });
+      }
+      for (const s of pending.stocks) {
+        s.sheetDirty = false;
+        s.sheetSynced = true;
+      }
+      for (const c of pending.contacts) {
+        c.sheetDirty = false;
+        c.sheetSynced = true;
+      }
+
+      saveLocalState();
+      rerenderAll();
+      if (statusEl) {
+        statusEl.textContent = `Google 시트 양방향 연동됨 · ${pending.total}건 반영 완료 (${new Date().toLocaleTimeString('ko-KR')})`;
+      }
+      showToast(`Google 스프레드시트에 ${pending.total}건 반영 완료!`);
+    } catch (err) {
+      console.error('일괄 시트 전송 실패:', err);
+      showToast(`시트 전송 실패: ${err.message}`);
+    } finally {
+      if (pushBtn) pushBtn.disabled = false;
+      updatePushButtonUI();
+    }
+  }
+
+  function openSheetSyncModal() {
+    const modal = document.getElementById('sheetSyncModal');
+    if (!modal) return;
+    const settings = loadSyncSettings();
+    const effectiveUrl = getSyncWebhookUrl();
+    const urlInput = document.getElementById('syncWebhookUrlInput');
+    const autoChk = document.getElementById('chkAutoPushSheet');
+    const pill = document.getElementById('syncModalStatusPill');
+    const textEl = document.getElementById('syncModalStatusText');
+    const testResult = document.getElementById('syncTestResult');
+
+    if (urlInput) urlInput.value = effectiveUrl;
+    if (autoChk) autoChk.checked = settings.autoPush;
+    if (testResult) testResult.style.display = 'none';
+
+    if (pill && textEl) {
+      if (effectiveUrl) {
+        pill.className = 'status-pill connected';
+        textEl.textContent = settings.autoPush ? '연결됨 · 실시간 자동 연동 ON' : '연결됨 · 수동 버튼 전송 모드';
+      } else {
+        pill.className = 'status-pill';
+        textEl.textContent = '연결 안 됨 (읽기 전용)';
+      }
+    }
+    modal.classList.add('open');
+  }
+
   function fetchGvizSheet(sheetName) {
     return new Promise((resolve, reject) => {
       const cbName = `__ldmGvizCb_${++cbCounter}`;
@@ -779,12 +1001,14 @@
     return p2pState.items.filter((x) => activeSet.has(x.category));
   }
 
-  function statusPillHtml(status) {
-    if (status === 'ordering') return '<span class="pill pill-ordering">입고 대기</span>';
-    if (status === 'partial') return '<span class="pill pill-partial">부분 결제</span>';
-    if (status === 'unpaid') return '<span class="pill pill-unpaid">미결제</span>';
-    if (status === 'legacy') return '<span class="pill pill-legacy">과거기록</span>';
-    return '<span class="pill pill-paid">결제 완료</span>';
+  function statusPillHtml(status, item) {
+    let base = '<span class="pill pill-paid">결제 완료</span>';
+    if (status === 'ordering') base = '<span class="pill pill-ordering">입고 대기</span>';
+    else if (status === 'partial') base = '<span class="pill pill-partial">부분 결제</span>';
+    else if (status === 'unpaid') base = '<span class="pill pill-unpaid">미결제</span>';
+    else if (status === 'legacy') base = '<span class="pill pill-legacy">과거기록</span>';
+    const unsynced = item && item.sheetDirty ? '<span class="pill pill-unsynced" title="아직 구글 시트에 반영되지 않음">미반영</span>' : '';
+    return base + unsynced;
   }
 
   function amountCellHtml(x) {
@@ -849,11 +1073,13 @@
     if (!item) return;
     item.deliveryDate = todayStr();
     item.localEdited = true;
+    item.sheetDirty = true;
     item.updatedAt = new Date().toISOString();
     item.status = computeStatus(item);
     saveLocalState();
     rerenderAll();
     showToast(`"${item.item}" 입고 완료 처리되었습니다.`);
+    pushSingleRecordToSheet('order', item);
   }
 
   function markPaid(id) {
@@ -871,11 +1097,13 @@
     }
     item.paymentDate = today;
     item.localEdited = true;
+    item.sheetDirty = true;
     item.updatedAt = new Date().toISOString();
     item.status = computeStatus(item);
     saveLocalState();
     rerenderAll();
     showToast(`"${item.item}" 결제 완료 처리되었습니다.`);
+    pushSingleRecordToSheet('order', item);
   }
 
   function openPartialPayModal(id) {
@@ -1262,7 +1490,7 @@
       .map(
         (x) => `
         <tr>
-          <td>${statusPillHtml(x.status)}</td>
+          <td>${statusPillHtml(x.status, x)}</td>
           <td><strong>${escapeHtml(x.category)}</strong></td>
           <td>${escapeHtml(x.item)}</td>
           <td>${escapeHtml([x.catalog, x.sizeUnit].filter(Boolean).join(' / ') || '-')}</td>
@@ -1310,9 +1538,10 @@
     tbody.innerHTML = filtered
       .map((s) => {
         const statusPill =
-          (s.remainingQty || 0) > 0
+          ((s.remainingQty || 0) > 0
             ? '<span class="pill pill-stock">보유 중</span>'
-            : '<span class="pill pill-legacy">소진 완료</span>';
+            : '<span class="pill pill-legacy">소진 완료</span>') +
+          (s.sheetDirty ? '<span class="pill pill-unsynced" title="아직 구글 시트에 미반영">미반영</span>' : '');
         const sourceTag =
           s.source === 'sheet'
             ? '<span style="font-size:10px; color:var(--text-light); margin-left:4px;">(시트)</span>'
@@ -1375,7 +1604,7 @@
         .map(
           (x) => `
           <tr>
-            <td>${statusPillHtml(x.status)}</td>
+            <td>${statusPillHtml(x.status, x)}</td>
             <td><strong>${escapeHtml(x.category)}</strong></td>
             <td>${escapeHtml(x.item)}</td>
             <td>${escapeHtml([x.brand, x.catalog].filter(Boolean).join(' / ') || '-')}</td>
@@ -1608,6 +1837,7 @@
     renderPurchases();
     renderContacts();
     refreshGlobalLookupIfOpen();
+    updatePushButtonUI();
   }
 
   // Excel (.xlsx) Export via SheetJS
@@ -1706,6 +1936,10 @@
     showToast(`${filename} 파일을 내보냈습니다.`);
   }
 
+  function orderMatchFingerprint(x) {
+    return `${String(x.originSheet || x.category || '').trim().toLowerCase()}|${String(x.item || '').trim().toLowerCase()}|${toValidIsoDate(x.orderDate)}|${Math.round(x.totalPrice || 0)}`;
+  }
+
   async function syncFromGoogleSheets(forceOverwrite = false, silent = false) {
     const statusEl = document.getElementById('sheetSyncStatus');
     const syncBtn = document.getElementById('btnSyncSheets');
@@ -1738,18 +1972,35 @@
         p2pState.contacts = fetchedContacts;
       } else {
         const existingMap = new Map(p2pState.items.map((x) => [x.id, x]));
+        // 웹에서 이미 시트로 전송한 로컬 주문과 새로 읽어온 시트 행이 중복되지 않도록 지문 매칭
+        const syncedLocalByFp = new Map();
+        for (const x of p2pState.items) {
+          if (isLocalItem(x) && x.sheetSynced) {
+            syncedLocalByFp.set(orderMatchFingerprint(x), x);
+          }
+        }
+
         for (const item of fetchedItems) {
           const existing = existingMap.get(item.id);
-          if (!existing) {
-            p2pState.items.push(item);
-          } else if (!existing.localEdited && !isLocalItem(existing)) {
-            existing.sheetRowIndex = item.sheetRowIndex;
-            existing.deliveryDate = item.deliveryDate;
-            existing.paymentDate = item.paymentDate;
-            existing.note = item.note;
-            existing.isLegacyUnpaidReset = item.isLegacyUnpaidReset;
-            existing.paidAmount = item.paidAmount;
-            existing.status = computeStatus(existing);
+          if (existing) {
+            if (!existing.localEdited && !isLocalItem(existing)) {
+              existing.sheetRowIndex = item.sheetRowIndex;
+              existing.deliveryDate = item.deliveryDate;
+              existing.paymentDate = item.paymentDate;
+              existing.note = item.note;
+              existing.isLegacyUnpaidReset = item.isLegacyUnpaidReset;
+              existing.paidAmount = item.paidAmount;
+              existing.status = computeStatus(existing);
+            }
+          } else {
+            const matchedLocal = syncedLocalByFp.get(orderMatchFingerprint(item));
+            if (matchedLocal) {
+              // 이미 시트에 반영된 로컬 주문을 시트 행과 연결(중복 생성 방지)
+              matchedLocal.sheetRowIndex = item.sheetRowIndex;
+              syncedLocalByFp.delete(orderMatchFingerprint(item));
+            } else {
+              p2pState.items.push(item);
+            }
           }
         }
         const existingCnt = new Set(p2pState.contacts.map((c) => c.vendor));
@@ -1766,7 +2017,8 @@
 
       saveLocalState();
       rerenderAll();
-      statusEl.textContent = `Google 시트 연결됨 (읽기 동기화) · 로컬 자동저장 · ${new Date().toLocaleTimeString('ko-KR')}`;
+      const modeLabel = getSyncWebhookUrl() ? '양방향 연동됨' : '읽기 동기화';
+      statusEl.textContent = `Google 시트 연결됨 (${modeLabel}) · ${new Date().toLocaleTimeString('ko-KR')}`;
       if (!silent) showToast('스프레드시트 데이터를 불러왔습니다.');
     } catch (err) {
       console.error(err);
@@ -2517,6 +2769,8 @@
       paymentDate: '',
       note: document.getElementById('ordNote').value.trim(),
       updatedAt: new Date().toISOString(),
+      sheetDirty: true,
+      sheetSynced: false,
       status: 'ordering',
     });
 
@@ -2525,6 +2779,7 @@
     rerenderAll();
     orderModal.classList.remove('open');
     showToast(`"${item}" 신규 주문이 등록되었습니다.`);
+    pushSingleRecordToSheet('order', newOrder);
   });
 
   // Partial Payment Modal events
@@ -2555,6 +2810,7 @@
     item.paymentHistory.push({ date, amount: applied, memo });
     item.paidAmount = Math.min(item.totalPrice, getPaidAmount(item) + applied);
     item.localEdited = true;
+    item.sheetDirty = true;
     item.updatedAt = new Date().toISOString();
 
     const newRemaining = getRemainingUnpaid(item);
@@ -2572,6 +2828,7 @@
         ? `"${item.item}" 잔액 완납으로 결제 완료 처리되었습니다.`
         : `"${item.item}" ${formatWon(applied)} 부분결제 처리 (잔액 ${formatWon(newRemaining)})`
     );
+    pushSingleRecordToSheet('order', item);
   });
 
   // Prepaid Stock Add Modal events
@@ -2627,7 +2884,7 @@
       Math.max(0, Math.round(parseNumber(document.getElementById('stkRemainingQty').value)))
     );
 
-    p2pState.stocks.unshift({
+    const newStock = {
       id: `stock-local-${Date.now()}`,
       source: 'local',
       vendor,
@@ -2645,12 +2902,16 @@
       history: [],
       deleted: false,
       localEdited: true,
-    });
+      sheetDirty: true,
+      sheetSynced: false,
+    };
 
+    p2pState.stocks.unshift(newStock);
     saveLocalState();
     rerenderAll();
     stockModal.classList.remove('open');
     showToast(`"${item}" 선결제 스톡이 등록되었습니다.`);
+    pushSingleRecordToSheet('stock', newStock);
   });
 
   // Deduct Stock Modal events
@@ -2684,12 +2945,14 @@
     stock.history = Array.isArray(stock.history) ? stock.history : [];
     stock.history.push({ date, qty, recipient, memo });
     stock.localEdited = true;
+    stock.sheetDirty = true;
 
     saveLocalState();
     rerenderAll();
     deductStockModal.classList.remove('open');
     const unit = stock.unit || '개';
     showToast(`"${stock.item}" ${qty}${unit} 수령 차감 완료 (잔여 ${stock.remainingQty}${unit})`);
+    pushSingleRecordToSheet('stock', stock);
   });
 
   // Contact Modal events
@@ -2711,7 +2974,7 @@
       showToast('업체명을 입력해 주세요.');
       return;
     }
-    p2pState.contacts.unshift({
+    const newContact = {
       id: `cnt-local-${Date.now()}`,
       vendor,
       rep: document.getElementById('cntRep').value.trim(),
@@ -2719,17 +2982,99 @@
       email: document.getElementById('cntEmail').value.trim(),
       method: document.getElementById('cntMethod').value.trim(),
       mainItems: document.getElementById('cntMainItems').value.trim(),
-    });
+      sheetDirty: true,
+      sheetSynced: false,
+    };
+    p2pState.contacts.unshift(newContact);
     saveLocalState();
     renderContacts();
+    updatePushButtonUI();
     contactModal.classList.remove('open');
     showToast(`"${vendor}" 연락처를 추가했습니다.`);
+    pushSingleRecordToSheet('contact', newContact);
   });
+
+  // Sheet Sync Settings Modal events
+  const sheetSyncModal = document.getElementById('sheetSyncModal');
+  if (sheetSyncModal) {
+    document.getElementById('btnSyncSettings').addEventListener('click', openSheetSyncModal);
+    document.getElementById('btnCloseSyncModal').addEventListener('click', () => {
+      sheetSyncModal.classList.remove('open');
+    });
+    sheetSyncModal.addEventListener('click', (e) => {
+      if (e.target === sheetSyncModal) sheetSyncModal.classList.remove('open');
+    });
+
+    document.getElementById('btnCopyAppsScript').addEventListener('click', async () => {
+      try {
+        const res = await fetch('./apps-script/p2p-sync.gs?v=20261217_6');
+        if (!res.ok) throw new Error('스크립트 파일을 불러오지 못했습니다.');
+        const code = await res.text();
+        await navigator.clipboard.writeText(code);
+        showToast('Apps Script 코드가 클립보드에 복사되었습니다! 시트의 Apps Script에 붙여넣으세요.');
+      } catch (err) {
+        console.error(err);
+        showToast('자동 복사 실패 — 저장소의 apps-script/p2p-sync.gs 파일을 복사해 주세요.');
+      }
+    });
+
+    document.getElementById('btnTestSyncUrl').addEventListener('click', async () => {
+      const url = document.getElementById('syncWebhookUrlInput').value.trim();
+      const box = document.getElementById('syncTestResult');
+      const btn = document.getElementById('btnTestSyncUrl');
+      if (!url) {
+        showToast('Apps Script 웹 앱 URL을 입력해 주세요.');
+        return;
+      }
+      btn.disabled = true;
+      btn.textContent = '테스트 중...';
+      box.style.display = 'block';
+      box.style.background = 'var(--surface-subtle)';
+      box.style.color = 'var(--text-muted)';
+      box.textContent = 'Google Apps Script 연결 확인 중...';
+
+      try {
+        const data = await postToSheetSync({ action: 'ping' }, url);
+        box.style.background = 'var(--success-soft)';
+        box.style.color = 'var(--success)';
+        box.textContent = `연결 성공! "${data.spreadsheetName || 'LDM LAB 시트'}" (${data.sheetCount || 0}개 시트 쓰기 가능)`;
+      } catch (err) {
+        box.style.background = 'var(--danger-soft)';
+        box.style.color = 'var(--danger)';
+        box.textContent = `연결 실패: ${err.message}`;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '연결 테스트';
+      }
+    });
+
+    document.getElementById('btnSaveSyncSettings').addEventListener('click', () => {
+      const url = document.getElementById('syncWebhookUrlInput').value.trim();
+      const autoPush = document.getElementById('chkAutoPushSheet').checked;
+      if (url && !/^https:\/\/script\.google\.com\/macros\/s\//.test(url)) {
+        showToast('올바른 Apps Script 웹 앱 URL(https://script.google.com/macros/s/.../exec)을 입력해 주세요.');
+        return;
+      }
+      saveSyncSettings({ webhookUrl: url, autoPush });
+      updatePushButtonUI();
+      sheetSyncModal.classList.remove('open');
+
+      const pending = getPendingSyncRecords();
+      if (url && pending.total > 0) {
+        showToast(`시트 연동 저장됨! 미반영 ${pending.total}건을 [시트에 저장] 버튼으로 바로 보낼 수 있습니다.`);
+      } else if (url) {
+        showToast(autoPush ? 'Google 시트 실시간 자동 연동이 활성화되었습니다.' : 'Google 시트 수동 버튼 전송 모드로 저장되었습니다.');
+      } else {
+        showToast('시트 쓰기 연동 URL을 해제했습니다 (로컬 저장 모드).');
+      }
+    });
+  }
 
   // Navigation & Filters
   document.querySelectorAll('.nav-tab').forEach((btn) => {
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
   });
+  document.getElementById('btnPushSheets').addEventListener('click', pushPendingChangesToSheets);
   document.getElementById('btnExportExcel').addEventListener('click', exportToExcel);
   document.getElementById('btnSyncSheets').addEventListener('click', () => syncFromGoogleSheets(false));
   document.getElementById('btnGoOrders').addEventListener('click', () => switchTab('orders'));
@@ -2773,6 +3118,7 @@
   document.getElementById('contactsSearch').addEventListener('input', renderContacts);
 
   initAllAutocompletes();
+  updatePushButtonUI();
 
   // Boot: load v4 local state first; migrate from v3/v2/v1 with 2026-11+ unpaid tracking & latest-date sort
   const savedV4 = loadLocalState(STORAGE_KEY);
@@ -2781,7 +3127,8 @@
     p2pState.contacts = savedV4.contacts || [];
     p2pState.stocks = Array.isArray(savedV4.stocks) ? savedV4.stocks : [];
     rerenderAll();
-    document.getElementById('sheetSyncStatus').textContent = `Google 시트 연결됨 (26-11 이후 미수금 집계) · 마지막 저장 ${new Date(
+    const modeLabel = getSyncWebhookUrl() ? '양방향 연동됨' : '26-11 이후 미수금 집계';
+    document.getElementById('sheetSyncStatus').textContent = `Google 시트 연결됨 (${modeLabel}) · 마지막 저장 ${new Date(
       savedV4.savedAt
     ).toLocaleTimeString('ko-KR')}`;
   } else {

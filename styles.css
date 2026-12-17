@@ -474,6 +474,48 @@ table.data-table tr:hover td {
 .pill-paid { background: #dcfce7; color: #166534; }
 .pill-legacy { background: #e2e8f0; color: #475569; }
 .pill-stock { background: #e0e7ff; color: #3730a3; }
+.pill-unsynced { background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; margin-left: 4px; font-size: 10px; padding: 2px 6px; }
+
+.btn-sync-pending {
+  border-color: #f59e0b;
+  background: #fffbeb;
+  color: #b45309;
+}
+
+.btn-sync-pending:hover {
+  background: #fef3c7;
+}
+
+.sync-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #94a3b8;
+  display: inline-block;
+}
+
+.sync-dot.on {
+  background: #22c55e;
+}
+
+.sync-guide-box {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.sync-guide-box ol {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+.sync-guide-box li {
+  margin-bottom: 4px;
+}
 
 .kpi-card.clickable {
   cursor: pointer;

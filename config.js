@@ -11,6 +11,8 @@ window.LDM_CONFIG = {
   SPREADSHEET_ID: '1JcnjUnHdWoy7ZzBRZmgku9boFxIco9WbSWKSQxy4GD8',
   SPREADSHEET_URL:
     'https://docs.google.com/spreadsheets/d/1JcnjUnHdWoy7ZzBRZmgku9boFxIco9WbSWKSQxy4GD8/edit',
+  // Google Apps Script 웹 앱 URL (apps-script/p2p-sync.gs 배포 후 입력 시 모든 랩원에게 자동 적용)
+  SYNC_WEBHOOK_URL: '',
   CONTACTS_SHEET: '업체 전화번호',
   VENDOR_SHEETS: [
     '네이처사이언스',
