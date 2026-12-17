@@ -62,22 +62,22 @@ body {
 }
 
 .brand-badge {
-  width: 48px;
-  height: 48px;
-  border-radius: 13px;
-  background: #faf6ee;
-  border: 1.5px solid var(--primary-border);
-  box-shadow: 0 2px 6px rgba(139, 0, 41, 0.12);
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  background: #5a061e;
+  border: 1.5px solid var(--primary);
+  box-shadow: 0 3px 10px rgba(139, 0, 41, 0.22);
   display: grid;
   place-items: center;
   overflow: hidden;
   flex-shrink: 0;
-  transition: transform 0.18s ease, border-color 0.18s ease;
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
 }
 
 .brand-badge:hover {
-  transform: scale(1.06) rotate(-3deg);
-  border-color: var(--primary);
+  transform: scale(1.07) rotate(-3deg);
+  box-shadow: 0 5px 14px rgba(139, 0, 41, 0.34);
 }
 
 .brand-badge img {
